@@ -30,6 +30,14 @@ NPCF
    :undoc-members:
    :show-inheritance:
 
+Covariance
+==========
+
+.. automodule:: orpheus.covariance
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 Direct
 ======
 

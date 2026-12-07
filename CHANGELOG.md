@@ -8,6 +8,29 @@ into every version.
 
 ## Release highlights
 
+### 0.7
+
+The main update is the inclusion of two-point GG covariance matrices that take care of
+the footprint. This also required speeding up the NNNN estimators, which is also included here.
+Besides, there are a few bug fixes and minor changes in the API.
+
+* `GGCovariance`, computing the Gaussian covariance matrix of shear 2pt-statistics (as well
+as integrated statistics thereof such as pure-mode CFs, Map2 and COSEBIs) using the discrete
+formalism of [Schneider et al. 2002](https://doi.org/10.1051/0004-6361:20021341). This makes use
+of the pairs/triplets/quadruplet counts within the survey footprint.
+* Some extensions & speedups to the NNNN estimators: The DoubleTree now also runs on the full
+sky, and the Tree accumulates the multipoles for batches of galaxies. We further sped up the
+conversion to real space.
+* `Direct_Map3Unequal` gained a `Tree` method and now applies `multicountcorr`, which it ignored
+before.
+* Fixes in the multiple-counting corrections (all Tree/DoubleTree estimators for cells holding
+several galaxies, Discrete/Tree for tomographic GGG with z2 != z3), as well as overflow errors 
+for finely binned correlation functions
+* For multiscale third-order statistics (GGG, NGG), the radii now follow the apertures in the
+order of the name: the entry (R1, R2, R3) holds what (R2, R3, R1) held before.
+* Removed the `tree_redges` argument, make `multihash_bundle` take the more general `wpowers`
+instead of `w2field`.
+
 ### 0.6
 
 Mix of new features, optimisations, and test updates. Main new feature includes the 
@@ -74,7 +97,7 @@ parallelised C kernels.
 
 ## Detailed changelog (*mainly updated by claude*)
 
-### Unreleased
+### 0.7.0 — 2026-12-07
 
 #### Changed — please read before upgrading
 
@@ -109,6 +132,218 @@ parallelised C kernels.
 
 #### Added
 
+* **The covariance module, `GGCovariance` and `GGCovarianceNoTomo`.** Gaussian covariance of
+  the shear 2PCF from pair, triplet and quadruplet counts (S+02), either measured on a
+  catalog, idealised Poisson counts or the continuum limit, with the integrals in
+  `orpheus/src/cov_postq.c`. Both classes are exported from the package root, and
+  `GGCovariance.get_cov_terms` returns the shape-noise, mixed and sample-variance terms
+  of each covariance block. Coming from the `covariance` branch, twenty-seven things changed on
+  the way in:
+  * The measured pair counts were twice the ordered pair counts. `GGCorrelation.norm`
+    already holds both orders of every pair, and the module doubled it again, which halved
+    the shape noise and quartered the mixed and cosmic-variance terms of every covariance
+    built from measured pairs.
+  * The quadruplet density divided out the angular normalisation `2*pi/nbinsphi**2` that
+    `NNNNCorrelation_NoTomo.npcf` lost in 0.5.2. On main it would have scaled the measured
+    quadruplet density, and with it the cosmic-variance terms, by that factor.
+  * The shape noise of a pair of distinct tomographic bins was twice too large: its pairs
+    are now double counted like the ordered pairs within one bin.
+  * The tomographic xi_+ xi_- sample variance took xi_+ from one link of each Wick contraction
+    and xi_- from the other only. Where the links join different bins, e.g. xi^00 and xi^11 for
+    the cross pair (0, 1), both assignments enter alike; before, Cov_pm of the cross pairs
+    depended on which bin was labelled first, by up to 67% for two bins of different xi. In the
+    tutorial the mocks exceeded the noiseless COSEBI B-modes of the pair (0, 1) by 4-29%,
+    which now agree as well as those of the auto pairs; their E-modes moved by 0.4% at most.
+  * Given `nbar_ref`, the idealised multiplets and the constant quadruplet density of
+    `'frompairs'` are built at `nbar_ref` rather than at the first per-bin density, so they
+    share the reference the tomographic terms are rescaled from.
+  * For a xi given as a plain callable, without the knots of an interpolator, the mixed term
+    tabulated xi only from the smallest bin upwards and dropped every triplet whose third
+    side is shorter, e.g. to 0.56 of its value in the first of 8 bins over 2-60 arcmin. It
+    now starts the table below the shortest third side, 2 theta_min sin(phi_min/2) on the
+    diagonal. Starting it where the sample-variance kernels do, as this branch first did,
+    still dropped the shortest sides for theta_min below about 2 arcmin with the default
+    `phi_grid`, e.g. the diagonal of q_++, q_-- and q_+- 29%, 88% and 67% low for theta_min =
+    0.5 arcmin and 128 angular bins. The continuum mixed term, whose angular nodes start at
+    phi = 0, had the same floor, e.g. 9%, 46% and 6.5% off for theta_min = 0.5 arcmin and
+    still 6% for q_-- at 2 arcmin. Its table now starts below its shortest nonzero third side,
+    and the tomographic continuum tabulates xi for the mixed terms apart from the r-terms.
+  * The idealised pair and triplet counts and the radial weights of the r-terms took the
+    measure of an angular bin as `theta*dtheta` at its centre rather than the annulus
+    `(theta_max**2 - theta_min**2)/2`, which put the shape noise 0.55% high for 24 log bins over
+    2-300 arcmin. The quadruplet density now divides by the exact annuli as well
+    (R. Reischke), which lowers it by cosh(dlnt/2)^-3, 0.4% for the default bins of 0.1 and 6%
+    for bins of 0.4 in ln theta.
+  * In the continuum limit the sample-variance r-terms were evaluated at the bin centres
+    while the mixed term and the shape noise are bin averages, which put the xi+xi- sample
+    variance up to 30% off at large theta for 24 log bins over 2-300 arcmin.
+    The continuum r-terms of both classes now average them over log sub-bins no
+    wider than `dlnt_target=0.05`.
+  * The pairs, triplets and quadruplets were measured on flat patches of the catalog,
+    although GG, GGG and NNNN all run on the sphere. They are now measured on the full
+    sphere in one DoubleTree pass, and the flat patches are gone. For 20k uniform galaxies on
+    5x5 deg without tree levels, the quadruplet counts on four flat patches were up to 0.35%
+    off brute force, on the sphere they agree to 1e-15. A flat catalog, `geometry='flat2d'`,
+    is measured as it is.
+  * The `catalog` dict also carried the settings of the measurements. It now holds only
+    `ra`, `dec` and `weight`, while `path_save`, `nmaxs`, `geometry`, `rmin_pixsize`,
+    `tree_resos`, `tree_method`, `shuffle_pix`, `memory_bound` and `verbosity` are
+    parameters of the classes. `set_orpheus_instances` builds the
+    catalog and correlators of a run, and `computeDiscrete` measures each multiplet with
+    them. The pairs and triplets are counted by `NNCorrelation` and `NNNCorrelation` on the
+    scalar catalog of the quadruplets rather than by the norms of `GGCorrelation` and
+    `GGGCorrelation`, which also computed the discarded shear multipoles; for unit weights
+    the counts are bitwise the same. `area`, and `nbar` for idealised, continuous or
+    frompairs multiplets, are checked once at construction instead of in each method.
+  * With weights, the galaxy that both pairs of the mixed term share enters with `w**2`, and
+    both galaxies of a shape-noise pair do. The measured triplets carried `w_i w_j w_k`, and
+    the idealised and continuum mixed terms `<w>**3`, so the mixed term was not even
+    invariant under a common scale of the weights, and the discrete shape noise relied on
+    `weights_mean` and `weights_std`, which the OneCovariance wrapper set to 1 and 0. The
+    triplets are now measured with `NNNCorrelation(base_weightsq=True)`, the pairs of squared
+    weights `pairs_wsq` alongside the pairs give the shape noise
+    `sigma_eps**4 sum(w_i**2 w_j**2) / N_p**2`, and the idealised triplets and the continuum
+    mixed term carry `<w**2> <w>**2`. For weights normalised to a mean of 1 with a spread of
+    0.29 the mixed term was about 8% low and the shape noise of the wrapper about 15% low.
+  * The file name of a cached multiplet hashes the catalog and the whole correlator setup.
+    It used to leave out `area`, on which the cached quadruplet density depends, so a run
+    with a different `area` on the same catalog reloaded a stale density. Caches of earlier
+    versions are measured again. With
+    `store_multiplets=False` nothing is written, and a cache from an earlier run is no longer
+    deleted when it is loaded. Its `.npz` file can be passed as `pairs`, `triplets` or
+    `quadruplets`, which restores the measured bin centres and `pairs_wsq` as a cache hit
+    does; a tensor alone keeps the nominal centres.
+  * `triplet_oversample` split each log bin into linear sub-bins, while `NNNCorrelation`
+    measures log-uniform ones, so the interior sub-bin edges were up to 0.5% off for 24 bins
+    over 2-300 arcmin with 5 sub-bins. This only reached the idealised triplets and the
+    fallback centres of empty bins, and the idealised mixed term converges to the same value
+    for both subdivisions. The sub-bins are now log-uniform.
+  * The mixed term took w xi(r_jk) of each triplet bin at the bin centre, although in the bins
+    next to phi = 0 on the diagonal the third side r_jk runs from almost zero to twice its
+    value at the centre, where xi is steep. For the 512 bins over 2-300 arcmin and 128 angular
+    bins of the tutorial, the COSEBI variance of the idealised mixed term was 0.3-7.7% low for
+    n = 1-20 with a spurious B/E of -0.6 to -4.9%, and the B-mode variance of the measured mixed
+    term up to 15 times below the mocks at n = 20. `triplet_term_reduce` now integrates w xi
+    over 3 sub-nodes of each radial bin and 4096 angles (`TRIPLET_SUBNODES`), which puts the
+    idealised term within 0.04% of the continuum limit and the measured one within 4% (E) and
+    11% (B) of the mocks. The mixed terms of the
+    tutorial take about 40 s for it instead of 3 s, as the tomographic classes reduce the
+    triplets once per weight and xi rather than once per pair of bin pairs, 9 instead of 42
+    reductions for two bins.
+  * The radial bins of a quadruplet density measured on the catalog defaulted to the xi_pm
+    bins, and the quadruplet integral, which reads the density out to the largest separation
+    between the pairs and sets it to zero above its grid, lost every quadruplet beyond the
+    largest xi_pm bin in Cov_pp. The default grid now spans the first xi_pm edge to
+    `Catalog.max_separation` in an even number of log bins of width `q_binsize=0.1`, holds the
+    density at the first bin below it and warns if a grid starts above the first xi_pm edge or
+    ends before `phi_grid`, whose default now ends where the quadruplets end, and otherwise at
+    1e4 arcmin. Between its radial bins a measured density is interpolated with Catmull-Rom
+    splines in log theta, `q_interpolation='cubic'`, linear in the first and the last
+    interval, rather than linearly, between the knot values whose interpolant has the bin
+    means m, m_i - c (m_(i+1) - 2 m_i + m_(i-1)) with c = 1/24, or 1/8 for `'linear'`. A radial
+    bin with fewer than `q_count_min=1000` idealised quadruplets per angular resolution cell
+    takes the density of the smallest aligned block of 2^l bins per radial axis that holds as
+    many measured ones (`quadruplets_merge_sparse`). A density tensor that is passed is
+    interpolated between its values as they are, and the cached file keeps the measured
+    density. In the tutorial the mocks over the prediction of the noiseless COSEBI B-mode
+    variance of the auto bin pairs at n >= 12 rise from 0.61-0.72 to 0.84-0.94, with the
+    E-modes within 1%.
+  * `q_richardson=True` extrapolates a measured density to vanishing radial bin width, as
+    (4 q - q_2)/3 of the knot values of q and of the same counts on pairs of merged bins, after
+    the `quad_richardson` of R. Reischke in OneCovariance. Its order 2 is empirical and
+    overcorrects the B-modes of the tutorial at high n, so it defaults to `False`.
+  * Count tensors read from a file are shared by all instances that hold them, so further
+    instances on the cached multiplets of the tutorial start in 0.1 s instead of 40-52 s.
+  * `method_quadruplets='frompairs'` multiplied the pair-count suppressions of the three legs
+    from the base galaxy, s(phi) s(theta1) s(|x_l - x_i|). For two pairs far apart this counts
+    the window at their separation twice and misses the deficit of the second pair. The
+    density is now s(phi) s(theta1) s(theta2), the suppressions of the two pairs and of their
+    separation. Against a Monte Carlo of the exact window on 100 deg^2 footprints the xi_+ xi_+
+    cosmic variance at 2 arcmin moved from 6-16% to below 1.5% off, and the xi_- xi_- part
+    of Cov_pp from 26-40% to below 0.5% off. Any separable density degrades once theta
+    approaches the narrowest extent of the footprint, e.g. 20-50% off at 100 arcmin on a
+    2x50 deg strip. Without `spl_suppression_ww`, an instance with a `catalog` measures the
+    suppression on its pairs in the radial bins of the quadruplet density, by default those of a
+    measured density, instead of raising.
+  * `subbin`, which interpolated a covariance to finer xi_pm bins and recomputed a band around
+    the diagonal on them, is gone, with `xipm_nbinstarget` of `cov_of_statistic` and the band
+    `pair_mask` of `get_all_rterms`. The covariance on the 512 fine bins of the tutorial is
+    computed directly. The accessor `get_pairs` is gone as well; the counts are the attributes
+    `pairs` and `triplets`.
+  * `cov_of_statistic` took the width of a log bin as `theta*(exp(binsize)-1)`, which holds
+    only for `theta` at the lower edge. At the bin centre it is `exp(binsize/2)` too wide, so
+    the Map2 and COSEBI weights came out that much too large and their covariances
+    `exp(binsize)` too large, in both classes, e.g. 28% for 20 log bins over
+    2-300 arcmin and still 1.2% for 512 bins over 0.5-250 arcmin. The weights now take the
+    widths of the xi_pm bins. The pure-mode correlation functions were not affected.
+  * The tomographic bin pairs are `n_tomopairs` and `tomopairs_list` instead of `n_bp` and
+    `bp_list`. `smooth_rterms`, which ratio-smoothed the discrete r-terms against their
+    continuum limit, is gone, as it shifted the COSEBI covariance by 3-16% rather than only
+    removing the stripes. `cov_of_statistic` returns the weights of the statistic with
+    `return_weights=True`, formerly the private `_return_weights`.
+  * `t_rmin_pixsize`, `t_tree_resos`, `q_rmin_pixsize` and `q_tree_resos` set the tree of the
+    triplet and the quadruplet measurement apart from the one of the pairs, to which they
+    default except `q_tree_resos`, which defaults to `(0., 0.5, 1., 2., 4., 8., 16.)`. The
+    cache hashes the tree of the multiplet it holds, so the pairs and triplets keep their file
+    names and the quadruplets of the default setup are measured anew. For unit weights the
+    pairs of squared weights are the pairs and no longer counted in a second pass.
+  * The continuum mixed term (`continuous_q_tomo`) runs in parallel over theta_1 with
+    precomputed trigonometry, bitwise as before and 23-30 times faster on 16 threads. With
+    `verbosity >= 1` the classes print numbered steps with the time each one took.
+  * The methods of `GGCovariance` carried a `_tomo` suffix, while the names it inherited without
+    one computed the covariance of the first bin pair alone. They now share the names of
+    `GGCovarianceNoTomo`: `get_cov_xipm`, `get_cov_terms`, `get_cov_pp`, `get_cov_mm`,
+    `get_cov_pm`, `getD`, `getqpp`, `getqmm`, `getqpm`, `get_all_rterms` and `cov_of_statistic`.
+    In the continuum limit they integrate the terms when these are first needed, so
+    `get_continuous_tomo_c` is gone. The getters of a single bin pair, `getrp0` ...
+    `getrpm` and the `_continuous` and `_discrete` getters, raise on `GGCovariance`.
+  * The triplets and the quadruplet density are kept as the real Fourier coefficients 1,
+    cos(n phi), sin(n phi) of their angles up to `t_nmaxs` and `q_nmaxs`, which default to
+    `nmaxs`, instead of on angular bins, so `phi_centers`, `phi_edges`, `q_phi_centers` and
+    `q_phi_edges` are gone. The measured multipoles become these coefficients directly and
+    reproduce the binned 3PCF and 4PCF at the bin centres to 1e-15. A tensor that is passed
+    holds coefficients and sets `t_nmaxs` or `q_nmaxs` from its shape, and
+    `get_triplets(phis, bins)` and `get_quadruplets(phis, bins)` give them at the angles `phis`.
+    The density of the tutorial takes 3.9 GB at `q_nmaxs=20` instead of 37.7 GB on 128 angular
+    bins. The sample-variance integral summed xi_a q xi_b times the angular weight over the
+    whole (varphi1, varphi2) grid of every pair of radial nodes. As each weight is a sum of
+    products of a factor of either pair, `quadruplet_sva_integrate` now projects the varphi sums
+    of each pair onto the Fourier modes of the density and the radial knots it reaches and
+    contracts them with the density at phi (following R. Reischke), with the idealised
+    densities as the constant mode times their separable suppression. It no longer grows with
+    the product of the varphi grids, 21x faster for a density tensor with 1024 nodes each and
+    1 bin, 47x for 6 bins and 300-390x for the constant and separable densities. Its threads
+    share the density slice and split the columns of the outputs, so that the memory no longer
+    grows with the threads, 6 GB in all instead of 9 GB per thread for 6 bins on 512 bins, and the
+    r-terms are the same to the last bit for any number of threads; `v2_block` and `nr_block`,
+    which bounded the memory of the old kernel, are gone. The varphi grids converge as the
+    inverse square of their nodes and are now cheap to refine: 2048 nodes each put the sample
+    variance of the 6 bins of KiDS-Legacy within 4e-5 of its limit, in units of the variances.
+    No angular interpolation enters, whose linear form between angular bins damped multipole n
+    by sinc^2(pi n/n_phi), 8% at n = 20 on 128 bins. On the 512 bins of the tutorial the
+    integral takes about 450 s on 48 threads at the default `q_nmaxs=30`, where the B-mode
+    sample variance of the COSEBIs at n >= 12 is within 1-2% of its value at 40. The mixed term
+    integrates the triplets on 4096 angles and agrees with the 512 angular bins times 8
+    sub-nodes of before to 6e-6, and sparse radial bins are merged on the count per angular
+    resolution cell, (2 pi/(2 q_nmaxs+1))^2.
+  * The continuum r-terms evaluated the varphi integrals of either pair on their own, for each
+    xi table and with the trigonometric functions at every node. The second pair sits at the
+    separation of the first shifted by pi in varphi, so on a varphi grid that this shift maps
+    onto itself it takes the same integrals; the sine integrals vanish by symmetry, and the
+    separations are now shared by all xi tables. The continuum r-terms of 2 tomographic bins on
+    the grids of the tutorial take 0.5 s instead of 8 s at 32 threads and agree to 4e-14 on an
+    even varphi grid.
+  * The kernels look xi up in tables on log-uniform knots, but the tables took the knots of an
+    interpolator as they were, so for `interp1d` on `np.linspace(.1, 300., 3000)` a lookup at 50
+    arcmin landed in [1.0, 1.1] arcmin with weight 490, and the mixed and sample-variance terms
+    came out wrong without an error. Knots that are not log-uniform are now replaced by 4096
+    log-uniform ones within them. The continuum mixed term of `GGCovarianceNoTomo` no longer
+    fails for more bins than `nr_target`, `GGCovarianceNoTomo.get_all_rterms` also runs in the
+    continuum limit, and the r-terms are rescaled in place, which saves a copy of their output
+    of 2.9 GB for 6 tomographic bins on 512 bins.
+
+  `tests/test_fast_covariance.py` checks the measured counts, with and without weights,
+  against brute force and against the idealised counts.
 * **`NNNCorrelation(base_weightsq=True)` counts `w_i**2 w_j w_k`**, with the squared weight on
   the base galaxy, as the mixed term of the 2PCF covariance needs. The base galaxies and cells
   take the sum of the squared weights, `wpow_resos` of the multihash, in both geometries.
@@ -139,9 +374,35 @@ parallelised C kernels.
   parents follow from the nested pixel indices. The flat results agree with the previous
   kernel to round-off; on the curved sky the `DoubleTree` departs from the `Tree` by less than
   the flat one does from its `Tree`.
+* **`Direct_Map3Unequal(method="Tree")`.** Around each aperture center, the galaxies beyond
+  `rmin_pixsize*tree_resos` are replaced by the cells of size `tree_resos` of the flat
+  multihash. Every galaxy enters once, at the coarsest level whose cell around it has its
+  center beyond the edge of that level. The multiple-counting corrections take the per-cell
+  sums of the weight and shape powers (`wpowers=3`, plus the sums of `w**4` and `w**6` for the
+  inverse-shot-noise weights), so cells of a single galaxy reproduce `Discrete` to round-off
+  (`test_direct_map3_unequal_tree_is_exact_for_single_galaxy_cells`,
+  `test_direct_map3_unequal_tree_uses_every_galaxy_once`). The coverage of the apertures is the
+  one of `Discrete`. On a SLICS line of sight (3.1M galaxies, radii 2'-32', apertures every 1',
+  shape noise) `tree_resos=[0, .25, .5, 1, 2, 4]` and `shuffle_pix=0` ran 4.7x faster than
+  `Discrete` with `rmin_pixsize=20` and 3.4x with 30, and differed from it by at most 0.08 and
+  0.05 of the scatter of Map3 between lines of sight.
 
 #### Fixed
 
+* **`Direct_Map3Unequal` ignored `multicountcorr`.** Its kernel always used the full products of
+  the per-radius aperture sums, so every Map3 kept the triplets in which a galaxy enters more
+  than once. For a noisy catalog this adds the shape-noise variance of one aperture times the
+  field mean of another, which does not average away for a large aperture: on SLICS with
+  `sigma_eps=0.26` the scatter of (2', 2', 32') over 138 lines of sight was 3-8 times that
+  of the GGG estimate and correlated with it at 0.37. With `multicountcorr=True`, the default,
+  the kernel now subtracts the pair and triplet sums over each galaxy across the three radii,
+  and the weights follow the same distinct-triplet form as in `Direct_MapnEqual`. Single
+  apertures match an explicit sum over distinct triplets to 1e-15, and the (R, R, R) entries
+  equal `Direct_MapnEqual` on the same aperture grid
+  (`test_direct_map3_unequal_counts_distinct_galaxy_triplets`,
+  `test_direct_map3_unequal_diagonal_matches_the_equal_scale_estimator`). Apertures without
+  any triplet no longer add a NaN, and the coverage loop evaluates the filter only within the
+  aperture.
 * **The tree estimators dropped the multiplets of distinct galaxies that share a cell.** The
   multiple-counting corrections subtract, for legs ending in one radial bin, the terms in which
   two or three legs land on the same object. For a reduced cell they took the powers of its
