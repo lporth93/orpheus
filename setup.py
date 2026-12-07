@@ -309,7 +309,8 @@ clib_sources = [
     "orpheus/src/corrfunc_third.c",
     "orpheus/src/corrfunc_third_derived.c",
     "orpheus/src/corrfunc_fourth.c",
-    "orpheus/src/corrfunc_fourth_derived.c",]
+    "orpheus/src/corrfunc_fourth_derived.c",
+    "orpheus/src/cov_postq.c",]
 
 # Vendored HEALPix subset backing healpix_utils.cpp, see orpheus/src/healpix/README.md
 clib_sources += [
@@ -319,10 +320,6 @@ clib_sources += [
     "orpheus/src/healpix/geom_utils.cc",
     "orpheus/src/healpix/pointing.cc",
     "orpheus/src/healpix/string_utils.cc",]
-
-# The covariance kernels are not part of the distribution for now
-if os.path.exists("orpheus/src/cov_postq.c"):
-    clib_sources.append("orpheus/src/cov_postq.c")
 
 ext_modules = [
     Extension(
