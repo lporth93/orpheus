@@ -8,6 +8,29 @@ into every version.
 
 ## Release highlights
 
+### 0.7
+
+The main update is the inclusion of two-point GG covariance matrices that take care of
+the footprint. This also required speeding up the NNNN estimators, which is also included here.
+Besides, there are a few bug fixes and minor changes in the API.
+
+* `GGCovariance`, computing the Gaussian covariance matrix of shear 2pt-statistics (as well
+as integrated statistics thereof such as pure-mode CFs, Map2 and COSEBIs) using the discrete
+formalism of [Schneider et al. 2002](https://doi.org/10.1051/0004-6361:20021341). This makes use
+of the pairs/triplets/quadruplet counts within the survey footprint.
+* Some extensions & speedups to the NNNN estimators: The DoubleTree now also runs on the full
+sky, and the Tree accumulates the multipoles for batches of galaxies. We further sped up the
+conversion to real space.
+* `Direct_Map3Unequal` gained a `Tree` method and now applies `multicountcorr`, which it ignored
+before.
+* Fixes in the multiple-counting corrections (all Tree/DoubleTree estimators for cells holding
+several galaxies, Discrete/Tree for tomographic GGG with z2 != z3), as well as overflow errors 
+for finely binned correlation functions
+* For multiscale third-order statistics (GGG, NGG), the radii now follow the apertures in the
+order of the name: the entry (R1, R2, R3) holds what (R2, R3, R1) held before.
+* Removed the `tree_redges` argument, make `multihash_bundle` take the more general `wpowers`
+instead of `w2field`.
+
 ### 0.6
 
 Mix of new features, optimisations, and test updates. Main new feature includes the 
@@ -74,7 +97,7 @@ parallelised C kernels.
 
 ## Detailed changelog (*mainly updated by claude*)
 
-### Unreleased
+### 0.7.0 — 2026-12-07
 
 #### Changed — please read before upgrading
 
