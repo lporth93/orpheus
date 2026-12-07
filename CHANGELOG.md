@@ -110,7 +110,7 @@ parallelised C kernels.
 #### Added
 
 * **The covariance module, `GGCovariance` and `GGCovarianceNoTomo`.** Gaussian covariance of
-  the shear 2PCF from pair, triplet and quadruplet counts (S+02, L25), either measured on a
+  the shear 2PCF from pair, triplet and quadruplet counts (S+02), either measured on a
   catalog, idealised Poisson counts or the continuum limit, with the integrals in
   `orpheus/src/cov_postq.c`. Both classes are exported from the package root, and
   `GGCovariance.get_cov_terms` returns the shape-noise, mixed and sample-variance terms

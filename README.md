@@ -79,12 +79,14 @@ following correlation functions.
 | **3pt** |    ✓   |   ✓  |   ✓   |   ✓  |  Aperture statistics |
 | **4pt** |    ✓   |   ✓  |   GNNN   |   ✗  |           Aperture statistics        |
 
-In addition, <span style="font-variant: small-caps;">orpheus</span> also implements direct estimators 
-for aperture statistics of arbitrary order for pure scalar and polar correlators, as well as 
-curved-sky aperture mass maps from a shape catalog.
+In addition, <span style="font-variant: small-caps;">orpheus</span> also implements several other
+features:
+* Direct estimators for aperture statistics of arbitrary order for pure scalar and polar correlators
+* Curved-sky aperture mass maps from a shape catalog.
+* The Gaussian covariance of the shear two-point correlation functions based on the actual distribution of tracers, i.e. the discrete formalism of Schneider+2002. We have also linked this
+formalism in the OneCovariance code where you can access the orpheus implementation in the .ini.
 
-Almost all correlators are featured in the [tutorial notebooks](https://orpheus.readthedocs.io/tutorial.html). In there you can also find worked examples on how to measure each of the statistics on realistic catalogs on the 
-celestial sphere, how to handle tomography and how to customize the level of accuracy of the estimators.
+Almost all features are introduced in the [tutorial notebooks](https://orpheus.readthedocs.io/tutorial.html). In there you can also find worked examples on how to measure each of the statistics on realistic catalogs on the celestial sphere, how to handle tomography and how to customize the level of accuracy of the estimators.
 
 ## Performance
 
@@ -163,6 +165,7 @@ in several papers. Please cite the publications relevant to the estimators used 
  * **Direct estimator functionality:** [Porth & Smith 2022](https://doi.org/10.1093/mnras/stab2819)
  * **Two-point functionality:** Please provide a [reference](https://github.com/lporth93/orpheus) to the official GitHub repository in a footnote
  * **Fully spherical estimators:** Please also cite the original  HEALPix paper: [Gorski+2005](https://doi.org/10.1086/427976)
+ * **Two-point covariance:** [Reischke et al. 2024](https://doi.org/10.1051/0004-6361/202452592) and [Schneider et al. 2002](https://doi.org/10.1051/0004-6361:20021341)
 
 
 In each of the papers, you can find the main equations implemented in <span style="font-variant: small-caps;">orpheus</span>.

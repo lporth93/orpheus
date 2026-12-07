@@ -90,6 +90,8 @@ publications relevant to the estimators used in your work:
 * **Direct estimator functionality:** `Porth & Smith 2022 <https://doi.org/10.1093/mnras/stab2819>`_
 * **Two-point functionality:** please provide a `reference <https://github.com/lporth93/orpheus>`_
   to the official GitHub repository in a footnote
+* **Two-point covariance:** `Reischke et al. 2024 <https://doi.org/10.1051/0004-6361/202452592>`_ and
+  `Schneider et al. 2002 <https://doi.org/10.1051/0004-6361:20021341>`_
 * **Fully spherical estimators:** please also cite the original HEALPix paper,
   `Gorski et al. 2005 <https://doi.org/10.1086/427976>`_
 
