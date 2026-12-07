@@ -82,7 +82,7 @@ def _bin_average_blocks(blocks, weights):
 ################
 
 class GGCovarianceNoTomo:
-    """Gaussian covariance of the shear 2PCF from pair, triplet and quadruplet counts.
+    r"""Gaussian covariance of the shear 2PCF from pair, triplet and quadruplet counts.
 
     Implements Schneider et al. 2002 discrete covariance for GG. Each of the blocks
     Cov_pp, Cov_mm and Cov_pm is the sum of the shape noise, the mixed term (triplets)
@@ -123,7 +123,7 @@ class GGCovarianceNoTomo:
         ``'frompairs'``, the constant density times ``spl_suppression_ww`` of the separations of
         the two pairs and of the separation between them. Defaults to ``'analytic'``.
     spline_xip, spline_xim: callable
-        xi_+(theta) and xi_-(theta) of the input cosmology.
+        :math:`\xi_+(\theta)` and :math:`\xi_-(\theta)` of the input cosmology.
     sigma_eps: float, optional
         Per-component intrinsic ellipticity dispersion. Defaults to ``0.27``.
     nbar: float
@@ -525,7 +525,7 @@ class GGCovarianceNoTomo:
 
             \mathrm{Cov}(S_a, S_b) = w_a^T\, \mathrm{Cov}_{\xi_\pm}\, w_b
 
-        for S = sum_i [w_+(theta_i) xi_+(theta_i) + w_-(theta_i) xi_-(theta_i)].
+        for :math:`S = \sum_i [w_+(\theta_i) \xi_+(\theta_i) + w_-(\theta_i) \xi_-(\theta_i)]`.
 
         Parameters
         ----------
@@ -540,7 +540,7 @@ class GGCovarianceNoTomo:
         cosebi_dps: int, optional
             mpmath precision for COSEBI root finding.
         cosebi_nsample: int, optional
-            Number of quadrature points for T_-.
+            Number of quadrature points for :math:`T_-`.
         return_weights: bool, optional
             Also return the statistic weights.
 
@@ -633,7 +633,7 @@ class GGCovarianceNoTomo:
     #######################
 
     def get_cov_xipm(self, verbose=False, nthreads=None):
-        """Assemble the full (2n_r, 2n_r) covariance of (xi_+, xi_-)."""
+        r"""Assemble the full (2n_r, 2n_r) covariance of :math:`(\xi_+, \xi_-)`."""
         self._ensure_all_rterms(verbose=verbose, nthreads=nthreads)
         if self.cov_pp is None: self.get_cov_pp(verbose=verbose, nthreads=nthreads)
         if self.cov_mm is None: self.get_cov_mm(verbose=verbose, nthreads=nthreads)
@@ -726,23 +726,23 @@ class GGCovarianceNoTomo:
         return tuple(results)
 
     def getrp0(self, verbose=False, nthreads=None):
-        """r_+0 contribution to Cov_pp cosmic variance."""
+        """:math:`r_{+0}` contribution to Cov_pp cosmic variance."""
         return self._get_rterm(0, verbose, nthreads)
 
     def getrp1(self, verbose=False, nthreads=None):
-        """r_+1 contribution to Cov_pp cosmic variance."""
+        """:math:`r_{+1}` contribution to Cov_pp cosmic variance."""
         return self._get_rterm(1, verbose, nthreads)
 
     def getrm0(self, verbose=False, nthreads=None):
-        """r_-0 contribution to Cov_mm cosmic variance."""
+        """:math:`r_{-0}` contribution to Cov_mm cosmic variance."""
         return self._get_rterm(2, verbose, nthreads)
 
     def getrm1(self, verbose=False, nthreads=None):
-        """r_-1 contribution to Cov_mm cosmic variance."""
+        """:math:`r_{-1}` contribution to Cov_mm cosmic variance."""
         return self._get_rterm(3, verbose, nthreads)
 
     def getrpm(self, verbose=False, nthreads=None):
-        """r_+- contribution to the Cov_pm cosmic variance"""
+        """:math:`r_{+-}` contribution to the Cov_pm cosmic variance"""
         return self._get_rterm(4, verbose, nthreads)
 
     def _get_rterm(self, index, verbose=False, nthreads=None):
@@ -776,7 +776,7 @@ class GGCovarianceNoTomo:
         return self.D
 
     def _triplet_term(self, weight_type, xi_func, sigma_eps_sq=None, nbar_fac=1.):
-        """Mixed term q_++, q_-- or q_+- from the triplet counts."""
+        """Mixed term :math:`q_{++}`, :math:`q_{--}` or :math:`q_{+-}` from the triplet counts."""
         if self.triplets is None:
             raise RuntimeError("`triplets` not initialised.")
         if sigma_eps_sq is None:
@@ -919,39 +919,39 @@ class GGCovarianceNoTomo:
         return self.sigma_eps**4 * ww_factor / self.pairs
 
     def getqpp_continuous(self, nr_target=1024, nphi_target=1024):
-        """Continuous q_++. S+02 Eq. 32."""
+        """Continuous :math:`q_{++}`. S+02 Eq. 32."""
         return self._qterms_continuous_c(0, self.xip, nr_target, nphi_target)
 
     def getqmm_continuous(self, nr_target=1024, nphi_target=1024):
-        """Continuous q_--. S+02 Eq. 36."""
+        """Continuous :math:`q_{--}`. S+02 Eq. 36."""
         return self._qterms_continuous_c(1, self.xip, nr_target, nphi_target)
 
     def getqpm_continuous(self, nr_target=1024, nphi_target=1024):
-        """Continuous q_+-. S+02 Eq. 38."""
+        """Continuous :math:`q_{+-}`. S+02 Eq. 38."""
         return self._qterms_continuous_c(2, self.xim, nr_target, nphi_target)
 
     def getrp0_continuous(self):
-        """Continuous r_+0. S+02 Eq. 34."""
+        """Continuous :math:`r_{+0}`. S+02 Eq. 34."""
         return self._rterms_continuous_c()[0]
 
     def getrp1_continuous(self):
-        """Continuous r_+1. S+02 Eq. 34."""
+        """Continuous :math:`r_{+1}`. S+02 Eq. 34."""
         return self._rterms_continuous_c()[1]
 
     def getrm0_continuous(self):
-        """Continuous r_-0."""
+        """Continuous :math:`r_{-0}`."""
         return self._rterms_continuous_c()[2]
 
     def getrm1_continuous(self):
-        """Continuous r_-1."""
+        """Continuous :math:`r_{-1}`."""
         return self._rterms_continuous_c()[3]
 
     def getrpm_continuous(self):
-        """Continuous r_+-, (not symmetric under theta1 <-> theta2!)"""
+        """Continuous :math:`r_{+-}`, (not symmetric under theta1 <-> theta2!)"""
         return self._rterms_continuous_c()[4]
 
     def _qterms_continuous_c(self, w_type, xi_func, nr_target=1024, nphi_target=1024):
-        """Helper to get continuous mixed terms (q_++, q_-- or q_+-) via C kernel."""
+        """Helper to get continuous mixed terms (:math:`q_{++}`, :math:`q_{--}` or :math:`q_{+-}`) via C kernel."""
         out = self._qterms_continuous_raw([xi_func], [(w_type, 0)], 2.*self.theta_edges[-1],
                                           self.sigma_eps**2, self.nbar, nr_target, nphi_target)
         # Shared galaxy carries <w^2>, the other two <w> each
@@ -1840,7 +1840,7 @@ class GGCovariance(GGCovarianceNoTomo):
     def _q_tomo_blocks(self, index):
         """All tomographic blocks of one mixed term, by its position in :attr:`QTERMS`.
 
-        Auto combos of q_++ and q_-- are symmetrised, q_+- is not.
+        Auto combos of :math:`q_{++}` and :math:`q_{--}` are symmetrised, :math:`q_{+-}` is not.
         """
         name, weight_type, xi_pm = self.QTERMS[index]
         symmetrise = name in self.QTERMS_SYM
@@ -2021,7 +2021,7 @@ class GGCovariance(GGCovarianceNoTomo):
         return keys, index
 
     def _xi(self, pm, i, j):
-        """Look up xi_+(i,j) or xi_-(i,j) spline, handling index ordering."""
+        r"""Look up :math:`\xi_+(i,j)` or :math:`\xi_-(i,j)` spline, handling index ordering."""
         key = (min(i, j), max(i, j))
         d = self._xip if pm == 'p' else self._xim
         return d[key]
