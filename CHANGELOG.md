@@ -351,6 +351,18 @@ parallelised C kernels.
   parents follow from the nested pixel indices. The flat results agree with the previous
   kernel to round-off; on the curved sky the `DoubleTree` departs from the `Tree` by less than
   the flat one does from its `Tree`.
+* **`Direct_Map3Unequal(method="Tree")`.** Around each aperture center, the galaxies beyond
+  `rmin_pixsize*tree_resos` are replaced by the cells of size `tree_resos` of the flat
+  multihash. Every galaxy enters once, at the coarsest level whose cell around it has its
+  center beyond the edge of that level. The multiple-counting corrections take the per-cell
+  sums of the weight and shape powers (`wpowers=3`, plus the sums of `w**4` and `w**6` for the
+  inverse-shot-noise weights), so cells of a single galaxy reproduce `Discrete` to round-off
+  (`test_direct_map3_unequal_tree_is_exact_for_single_galaxy_cells`,
+  `test_direct_map3_unequal_tree_uses_every_galaxy_once`). The coverage of the apertures is the
+  one of `Discrete`. On a SLICS line of sight (3.1M galaxies, radii 2'-32', apertures every 1',
+  shape noise) `tree_resos=[0, .25, .5, 1, 2, 4]` and `shuffle_pix=0` ran 4.7x faster than
+  `Discrete` with `rmin_pixsize=20` and 3.4x with 30, and differed from it by at most 0.08 and
+  0.05 of the scatter of Map3 between lines of sight.
 
 #### Fixed
 

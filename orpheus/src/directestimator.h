@@ -8,6 +8,8 @@
 #include <omp.h>
 #include <complex.h>
 
+#include <multires_structs.h>
+
 
 double getFilterQ(int type_filter, double reff2);
 double getFilterU(int type_filter, double reff2);
@@ -61,6 +63,13 @@ void Map3MultiEonlyDisc(
     double mask1_start, double mask2_start, double mask1_d, double mask2_d, int mask1_n, int mask2_n,
     int *index_matcher, int *pixs_galind_bounds, int *pix_gals, 
     int nthreads, double *Mapn, double *wtot_Mapn);
+
+void Map3MultiEonlyTree(
+    const MultiresoCatalog *cat, const NavHash *nav, double *reso_redges, double *cell1_ds, double *cell2_ds,
+    double *w46_resos, double *radii, int nbinsr, double *centers_1, double *centers_2, int ncenters,
+    int ind_filter, int weight_method, int do_subtractions, double weight_outer,
+    double *mask, double mask1_start, double mask2_start, double mask1_d, double mask2_d, int mask1_n, int mask2_n,
+    double *fraccov_cuts, int nfrac_cuts, int nzrcombis, int nthreads, double *Map3, double *wtot_Map3);
 
 void NapnSingleDisc(
     double R_ap, double *centers_1, double *centers_2, int ncenters,

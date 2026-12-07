@@ -809,6 +809,40 @@ def test_direct_map3_unequal_diagonal_matches_the_equal_scale_estimator(dense_di
             ind = elz*len(rcombis) + rcombis.index((elr, elr, elr))
             assert _deviation(mapn[0, :, equal.genzcombi(list(zc))], map3[:, ind]) < RTOL_EXACT
 
+# Without cells, or with one galaxy per cell, the tree approximation of Map3 at unequal scales is exact
+@pytest.mark.parametrize("tree", [dict(tree_resos=[0.]), dict(tree_resos=[0., .1, .2], rmin_pixsize=1)])
+def test_direct_map3_unequal_tree_is_exact_for_single_galaxy_cells(tree):
+    rng = np.random.default_rng(77)
+    # A jittered lattice keeps the galaxies further apart than the cells are large
+    lattice = np.arange(.5, 60., 1.)
+    pos1, pos2 = [p.flatten() + rng.uniform(-.3, .3, len(lattice)**2) for p in np.meshgrid(lattice, lattice)]
+    ngal = len(pos1)
+    cat = SpinTracerCatalog(spin=2, pos1=pos1, pos2=pos2, tracer_1=rng.normal(0., .3, ngal),
+                            tracer_2=rng.normal(0., .3, ngal), weight=rng.uniform(.5, 1.5, ngal),
+                            zbins=rng.integers(0, 2, ngal), geometry='flat2d')
+    cat.create_mask(method="Basic", pixsize=1.)
+    kwargs = dict(Rmin=2., Rmax=4.5, nbinsr=3, nthreads=NTHREADS, accuracies=1., shuffle_pix=0)
+    discrete = Direct_Map3Unequal(method='Discrete', **kwargs).process_discrete(cat, dotomo=True)
+    approx = Direct_Map3Unequal(method='Tree', **tree, **kwargs).process_discrete(cat, dotomo=True)
+    for ref, res in zip(discrete, approx):
+        assert _deviation(ref, res) < RTOL_EXACT
+
+# The tree uses every galaxy once, either by itself or within one cell. For apertures that contain the
+# whole catalog their weights only depend on the sums of the weight powers, which the cells carry exactly.
+def test_direct_map3_unequal_tree_uses_every_galaxy_once():
+    rng = np.random.default_rng(78)
+    ngal, box = 3000, 30.
+    cat = SpinTracerCatalog(spin=2, pos1=rng.uniform(0., box, ngal), pos2=rng.uniform(0., box, ngal),
+                            tracer_1=rng.normal(0., .3, ngal), tracer_2=rng.normal(0., .3, ngal),
+                            weight=rng.uniform(.5, 1.5, ngal), geometry='flat2d')
+    cat.create_mask(method="Basic", pixsize=1.)
+    # The C02 support of 4*11 arcmin covers the box from any aperture center
+    kwargs = dict(Rmin=11., Rmax=13., nbinsr=2, nthreads=NTHREADS, accuracies=4., frac_covs=[1.])
+    _, wdiscrete = Direct_Map3Unequal(method='Discrete', **kwargs).process_discrete(cat, dotomo=False)
+    _, wtree = Direct_Map3Unequal(method='Tree', tree_resos=[0., .25, .5, 1., 2.], rmin_pixsize=4,
+                                  **kwargs).process_discrete(cat, dotomo=False)
+    assert _deviation(wdiscrete, wtree) < RTOL_EXACT
+
 
 ##############################
 # INDEXING AND COMBINATORICS #

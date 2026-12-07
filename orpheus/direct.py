@@ -8,7 +8,8 @@ from pathlib import Path
 import sys
 from .flat2dgrid import FlatPixelGrid_2D, FlatDataGrid_2D
 from .catalog import Catalog, ScalarTracerCatalog, SpinTracerCatalog
-from .utils import _load_clib
+from .multires_structs import MultiresoCatalog, NavHash, build_catalog_struct, build_navhash_struct
+from .utils import _load_clib, check_clib_error
 
 __all__ = ["DirectEstimator", "Direct_MapnEqual", "Direct_NapnEqual", "MapCombinatorics", "Direct_Map3Unequal"]
 
@@ -51,7 +52,8 @@ class DirectEstimator:
         The fractional weight applied to virtual galaxies inpainted into the catalog. This only
         affects catalogs which have objects in them that are labeled as inpainted.
     method : str, optional
-        The method to be employed for the estimator. Defaults to ``Discrete``.
+        The method to be employed for the estimator. ``'Tree'`` is available for
+        ``Direct_Map3Unequal``. Defaults to ``Discrete``.
     multicountcorr : bool, optional
         Flag on whether to subtract multiplets in which the same tracer appears more
         than once. Defaults to ``True``.
@@ -62,8 +64,8 @@ class DirectEstimator:
         The cell sizes of the hierarchical spatial hash structure.
     rmin_pixsize : int, optional
         The limiting radial distance relative to the cell of the spatial hash
-        after which one switches to the next hash in the hierarchy. At the moment
-        has no effect. Defaults to ``20``.
+        after which one switches to the next hash in the hierarchy. Only used by
+        ``Direct_Map3Unequal`` with ``method='Tree'``. Defaults to ``20``.
     resoshift_leafs : int, optional
         Allows for a difference in how the hierarchical spatial hash is traversed for
         pixels at the base of the NPCF and pixels at leafs. Positive values indicate
@@ -357,6 +359,15 @@ class Direct_Map3Unequal(DirectEstimator):
             p_i32, p_i32, p_i32,
             ct.c_int32, p_f64, p_f64]
 
+        # Same statistics with the objects beyond rmin_pixsize*tree_resos reduced to cells
+        self.clib.Map3MultiEonlyTree.restype = None
+        self.clib.Map3MultiEonlyTree.argtypes = [
+            ct.POINTER(MultiresoCatalog), ct.POINTER(NavHash), p_f64, p_f64, p_f64, p_f64,
+            p_f64, ct.c_int32, p_f64, p_f64, ct.c_int32,
+            ct.c_int32, ct.c_int32, ct.c_int32, ct.c_double,
+            p_f64, ct.c_double, ct.c_double, ct.c_double, ct.c_double, ct.c_int32, ct.c_int32,
+            p_f64, ct.c_int32, ct.c_int32, ct.c_int32, p_f64, p_f64]
+
     def saveinst(self, path_save, fname, extr_pars=None):
         r"""Serialise the instance to a ``.npz`` archive."""
         extras = dict(field=self.field, filter_form=self.filter_form,
@@ -386,9 +397,9 @@ class Direct_Map3Unequal(DirectEstimator):
                     nrcombis += 1
         nzrcombis = nzcombis*nrcombis
 
-        if (self.method in ["Discrete", "BaseTree"]) and Emodeonly:
+        if (self.method in ["Discrete", "BaseTree", "Tree"]) and Emodeonly:
             func = self.clib.Map3MultiEonlyDisc
-        elif (self.method in ["Discrete", "BaseTree"]) and not Emodeonly:
+        elif (self.method in ["Discrete", "BaseTree", "Tree"]) and not Emodeonly:
             raise NotImplementedError
         else:
             raise NotImplementedError
@@ -414,6 +425,11 @@ class Direct_Map3Unequal(DirectEstimator):
                                     cat.pix1_n, cat.pix2_n, cat.pix1_d, cat.pix2_d)
         self._checkmask(cat)
         regridded_mask = cat.mask.regrid(hashgrid).data.flatten().astype(np.float64)
+
+        if self.method == "Tree":
+            self.Map3, self.wMap3 = self._process_tree(cat, dotomo, nbinsz, nzrcombis, centers_1, centers_2,
+                                                       hashgrid, regridded_mask)
+            return self.Map3, self.wMap3
 
         args_centers = (self.radii, self.nbinsr, centers_1, centers_2, ncenters, )  
         args_ofw = (self.order_max, self.filters_dict[self.filter_form], self.ap_weights_dict[self.ap_weights], 
@@ -445,6 +461,47 @@ class Direct_Map3Unequal(DirectEstimator):
         self.wMap3 = result_wMap3
         return result_Map3, result_wMap3
         
+    def _process_tree(self, cat, dotomo, nbinsz, nzrcombis, centers_1, centers_2, hashgrid, regridded_mask):
+        r"""Map3 with the objects beyond ``rmin_pixsize*tree_resos`` reduced to cells of size ``tree_resos``.
+        The coverage of the apertures is the one of the ``Discrete`` method."""
+
+        ## Multihash, with the sums of w^4 and w^6 reduced as two additional fields ##
+        dpixs = self.tree_resos[self.tree_resos>0.]
+        dpix_hash = dpixs[-1] if len(dpixs) else self.dpix_hash
+        mh = cat.multihash_flat(dpixs=dpixs, fields=[cat.tracer_1, cat.tracer_2, cat.weight**3, cat.weight**5],
+                                dpix_hash=dpix_hash, normed=True, shuffle=self.shuffle_pix, wpowers=3,
+                                nthreads=self.nthreads)
+        allfields, weights = mh['allfields'], mh['weights']
+        e1 = np.concatenate([field[0] for field in allfields])
+        e2 = np.concatenate([field[1] for field in allfields])
+        w46 = np.ascontiguousarray(np.stack([
+            np.concatenate([field[2]*weight for field, weight in zip(allfields, weights)]),
+            np.concatenate([field[3]*weight for field, weight in zip(allfields, weights)])], axis=1))
+        if not dotomo:
+            mh['zbin_resos'] = np.zeros_like(mh['zbin_resos'])
+        cat_s, keep_cat = build_catalog_struct(mh, nbinsz, extra={'e1_resos': e1, 'e2_resos': e2})
+        cat_s.nresos = len(dpixs) + 1
+        nav_s, keep_nav = build_navhash_struct(mh, cat_obj=cat)
+        nred = np.arange(1, len(dpixs)+1)
+        cell1_ds = np.concatenate(([0.], cat.pix1_d/2.**(len(dpixs)-nred)))
+        cell2_ds = np.concatenate(([0.], cat.pix2_d/2.**(len(dpixs)-nred)))
+        reso_redges = np.concatenate(([0.], self.rmin_pixsize*cell1_ds[1:], [np.inf]))
+        _alive = keep_cat + keep_nav   # noqa: F841
+
+        map3 = np.zeros(self.nfrac_covs*nzrcombis, dtype=np.float64)
+        wmap3 = np.zeros(self.nfrac_covs*nzrcombis, dtype=np.float64)
+        self.clib.Map3MultiEonlyTree(
+            ct.byref(cat_s), ct.byref(nav_s), reso_redges, cell1_ds, cell2_ds, w46,
+            self.radii, self.nbinsr, centers_1, centers_2, len(centers_1),
+            self.filters_dict[self.filter_form], self.ap_weights_dict[self.ap_weights],
+            np.int32(self.multicountcorr), np.float64(self.weight_outer),
+            regridded_mask, np.float64(hashgrid.start_1), np.float64(hashgrid.start_2),
+            np.float64(hashgrid.dpix_1), np.float64(hashgrid.dpix_2),
+            np.int32(hashgrid.npix_1), np.int32(hashgrid.npix_2),
+            self.frac_covs, self.nfrac_covs, nzrcombis, self.nthreads, map3, wmap3)
+        check_clib_error(self.clib)
+        return map3.reshape((self.nfrac_covs, nzrcombis)), wmap3.reshape((self.nfrac_covs, nzrcombis))
+
                 
 class Direct_MapnEqual(DirectEstimator):
     r"""Compute direct estimator for equal-scale aperture mass statistics.

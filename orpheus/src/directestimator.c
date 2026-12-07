@@ -1106,6 +1106,214 @@ void Map3MultiEonlyDisc(
     free(tmpwtot_Map3);
 }
 
+// Cumulative per-reso offsets into the stacked arrays of a flat multihash
+static void build_rshift_offsets(int nresos, int npix_hash, const int *ngal_resos,
+    int *rshift_index_matcher, int *rshift_pixs_galind_bounds, int *rshift_pix_gals){
+    for (int elreso=1;elreso<nresos;elreso++){
+        rshift_index_matcher[elreso] = rshift_index_matcher[elreso-1] + npix_hash;
+        rshift_pixs_galind_bounds[elreso] = rshift_pixs_galind_bounds[elreso-1] + ngal_resos[elreso-1]+1;
+        rshift_pix_gals[elreso] = rshift_pix_gals[elreso-1] + ngal_resos[elreso-1];
+    }
+}
+
+// Raw and Q-weighted masked fraction of the aperture of each radius, covs of shape (2, nbinsr). Pixels outside
+// of the mask grid count as masked. This is the coverage of Map3MultiEonlyDisc, whose mask lives on its hash.
+static void map3multi_coverage(
+    double center_1, double center_2, const double *radii, int nbinsr, int ind_filter, const double *mask,
+    double mask1_start, double mask2_start, double mask1_d, double mask2_d, int mask1_n, int mask2_n,
+    double *npix_m, double *npix_t, double *Qpix_m, double *Qpix_t, double *covs){
+
+    double supp_filter = getFilterSupp(ind_filter);
+    double supp_Q2 = supp_filter*supp_filter;
+    double R_ap_max = radii[nbinsr-1];
+    double R2_ap_max_d = (R_ap_max + mymax(mask1_d,mask2_d)) * (R_ap_max + mymax(mask1_d,mask2_d));
+    int pix1_lower = (int) floor((center_1 - (supp_filter*R_ap_max+mask1_d) - mask1_start)/mask1_d);
+    int pix1_upper = (int) floor((center_1 + (supp_filter*R_ap_max+mask1_d) - mask1_start)/mask1_d);
+    int pix2_lower = (int) floor((center_2 - (supp_filter*R_ap_max+mask2_d) - mask2_start)/mask2_d);
+    int pix2_upper = (int) floor((center_2 + (supp_filter*R_ap_max+mask2_d) - mask2_start)/mask2_d);
+    for (int indr=0; indr<nbinsr; indr++){npix_m[indr]=0; npix_t[indr]=0; Qpix_m[indr]=0; Qpix_t[indr]=0;}
+    for (int ind_pix1=pix1_lower; ind_pix1<pix1_upper; ind_pix1++){
+        for (int ind_pix2=pix2_lower; ind_pix2<pix2_upper; ind_pix2++){
+            double pix_center1 = mask1_start + ind_pix1*mask1_d;
+            double pix_center2 = mask2_start + ind_pix2*mask2_d;
+            double dpix_ap_sq = (pix_center1 - center_1)*(pix_center1 - center_1) +
+                                (pix_center2 - center_2)*(pix_center2 - center_2);
+            if (dpix_ap_sq > supp_Q2*R2_ap_max_d){continue;}
+            bool badpixel = (ind_pix1<0 || ind_pix2<0 || ind_pix1>=mask1_n || ind_pix2>=mask2_n);
+            double mask_frac = badpixel ? 1. : mask[ind_pix2*mask1_n + ind_pix1];
+            for (int indr=0; indr<nbinsr; indr++){
+                double R2_ap = radii[indr]*radii[indr];
+                if (dpix_ap_sq > supp_Q2*R2_ap){continue;}
+                double Qpix = getFilterQ(ind_filter, dpix_ap_sq/R2_ap);
+                npix_m[indr]+=mask_frac; Qpix_m[indr]+=mask_frac*Qpix; npix_t[indr]+=1; Qpix_t[indr]+=Qpix;
+            }
+        }
+    }
+    for (int indr=0; indr<nbinsr; indr++){
+        covs[0*nbinsr+indr] = npix_m[indr]/npix_t[indr];
+        covs[1*nbinsr+indr] = Qpix_m[indr]/Qpix_t[indr];
+    }
+}
+
+// Here we use the direct estimator using the Tree approximation. For a cell, the power sums of its galaxies follow from the
+// spin-0/2/4/6 sums in wpow_resos, wepow_resos and w46_resos (sum of w^4, w^6) at its centroid. Note that as we precompute
+// sums, the expected error due to the pixelisation is small.
+void Map3MultiEonlyTree(
+    const MultiresoCatalog *cat, const NavHash *nav, double *reso_redges, double *cell1_ds, double *cell2_ds,
+    double *w46_resos, double *radii, int nbinsr, double *centers_1, double *centers_2, int ncenters,
+    int ind_filter, int weight_method, int do_subtractions, double weight_outer,
+    double *mask, double mask1_start, double mask2_start, double mask1_d, double mask2_d, int mask1_n, int mask2_n,
+    double *fraccov_cuts, int nfrac_cuts, int nzrcombis, int nthreads, double *Map3, double *wtot_Map3){
+
+    // Dereference passed structures
+    int nresos = cat->nresos, nbinsz = cat->nbinsz, *ngal_resos = cat->ngal_resos, *zbin_resos = cat->zbin_resos;
+    double *isinner_resos = cat->isinner_resos, *weight_resos = cat->weight_resos;
+    double *pos1_resos = cat->pos1_resos, *pos2_resos = cat->pos2_resos;
+    double *e1_resos = cat->e1_resos, *e2_resos = cat->e2_resos;
+    double *wpow_resos = cat->wpow_resos, *wepow_resos = cat->wepow_resos;
+    int *index_matcher = nav->index_matcher, *pixs_galind_bounds = nav->pixs_galind_bounds, *pix_gals = nav->pix_gals;
+    double pix1_start = nav->pix1_start, pix1_d = nav->pix1_d; int pix1_n = nav->pix1_n;
+    double pix2_start = nav->pix2_start, pix2_d = nav->pix2_d; int pix2_n = nav->pix2_n;
+
+    // shape (nthreads, nfrac_cuts, nzrcombis)
+    double *tmpMap3 = orpheus_calloc((size_t)nthreads*nfrac_cuts*nzrcombis, sizeof(double));
+    double *tmpwtot_Map3 = orpheus_calloc((size_t)nthreads*nfrac_cuts*nzrcombis, sizeof(double));
+    // Bail out rather than dereference a failed allocation
+    if (orpheus_get_error()){free(tmpMap3); free(tmpwtot_Map3); return;}
+
+    #pragma omp parallel for num_threads(nthreads)
+    for (int elthread=0; elthread<nthreads; elthread++){
+        int nbinszr = nbinsz*nbinsr;
+        int npix_hash = pix1_n*pix2_n;
+        double supp_filter = getFilterSupp(ind_filter);
+        double supp_Q2 = supp_filter*supp_filter;
+        double R_ap_max = radii[nbinsr-1];
+        double R2_ap_max = R_ap_max*R_ap_max;
+        int *rshift_index_matcher = orpheus_calloc(nresos, sizeof(int));
+        int *rshift_pixs_galind_bounds = orpheus_calloc(nresos, sizeof(int));
+        int *rshift_pix_gals = orpheus_calloc(nresos, sizeof(int));
+        build_rshift_offsets(nresos, npix_hash, ngal_resos,
+            rshift_index_matcher, rshift_pixs_galind_bounds, rshift_pix_gals);
+        // Power sums as in Map3MultiEonlyDisc
+        double *nextcovs = orpheus_calloc(2*nbinsr, sizeof(double));
+        double *nextMsn = orpheus_calloc(nbinszr, sizeof(double));
+        double *nextMs2n = orpheus_calloc(nbinszr*nbinsr, sizeof(double));
+        double *nextMs3n = orpheus_calloc(nbinszr*nbinsr*nbinsr, sizeof(double));
+        double *nextSn = orpheus_calloc(3*nbinszr, sizeof(double));
+        double *nextSn_w = orpheus_calloc(3*nbinszr, sizeof(double));
+        double *nextS2n_w = orpheus_calloc(3*nbinszr, sizeof(double));
+        double *Qs = orpheus_calloc(nbinsr, sizeof(double));
+        double *npix_m = orpheus_calloc(nbinsr, sizeof(double));
+        double *npix_t = orpheus_calloc(nbinsr, sizeof(double));
+        double *Qpix_m = orpheus_calloc(nbinsr, sizeof(double));
+        double *Qpix_t = orpheus_calloc(nbinsr, sizeof(double));
+        int thisthreadshift = elthread*nfrac_cuts*nzrcombis;
+
+        for (int ind_ap=0; ind_ap<ncenters; ind_ap++){
+            if ((ind_ap%nthreads)!=elthread){continue;}
+            double center_1 = centers_1[ind_ap];
+            double center_2 = centers_2[ind_ap];
+            for (int i=0; i<nbinszr; i++){nextMsn[i]=0;}
+            for (int i=0; i<nbinszr*nbinsr; i++){nextMs2n[i]=0;}
+            for (int i=0; i<nbinszr*nbinsr*nbinsr; i++){nextMs3n[i]=0;}
+            for (int i=0; i<3*nbinszr; i++){nextSn[i]=0; nextSn_w[i]=0; nextS2n_w[i]=0;}
+
+            map3multi_coverage(center_1, center_2, radii, nbinsr, ind_filter, mask,
+                mask1_start, mask2_start, mask1_d, mask2_d, mask1_n, mask2_n, npix_m, npix_t, Qpix_m, Qpix_t, nextcovs);
+
+            // Every galaxy enters once, at the coarsest level l whose cell around it has its center at
+            // reso_redges[l] or beyond. As the cells are nested, this decides for all galaxies of a cell alike.
+            for (int elreso=0; elreso<nresos; elreso++){
+                if (reso_redges[elreso] > supp_filter*R_ap_max + cell1_ds[elreso] + cell2_ds[elreso]){break;}
+                double rsearch = supp_filter*R_ap_max;
+                if (elreso<nresos-1){rsearch = mymin(rsearch, reso_redges[elreso+1] + cell1_ds[elreso+1] + cell2_ds[elreso+1]);}
+                int lower, upper;
+                FLATCELL_FOREACH(
+                    index_matcher, rshift_index_matcher[elreso], pixs_galind_bounds, rshift_pixs_galind_bounds[elreso],
+                    center_1, center_2, rsearch, pix1_start, pix1_d, pix1_n, pix2_start, pix2_d, pix2_n, lower, upper){
+                    for (int ind_inpix=lower; ind_inpix<upper; ind_inpix++){
+                        int ind_gal = rshift_pix_gals[elreso] + pix_gals[rshift_pix_gals[elreso]+ind_inpix];
+                        double rel1 = pos1_resos[ind_gal]-center_1;
+                        double rel2 = pos2_resos[ind_gal]-center_2;
+                        double d2gal = rel1*rel1 + rel2*rel2;
+                        if ((d2gal > supp_Q2*R2_ap_max) || (d2gal < 1e-5)){continue;}
+                        bool atlevel = true;
+                        for (int elreso2=mymax(elreso, 1); elreso2<nresos; elreso2++){
+                            double cc1 = pix1_start + (floor((pos1_resos[ind_gal]-pix1_start)/cell1_ds[elreso2]) + .5)*cell1_ds[elreso2];
+                            double cc2 = pix2_start + (floor((pos2_resos[ind_gal]-pix2_start)/cell2_ds[elreso2]) + .5)*cell2_ds[elreso2];
+                            double d2cell = (cc1-center_1)*(cc1-center_1) + (cc2-center_2)*(cc2-center_2);
+                            bool beyond = d2cell >= reso_redges[elreso2]*reso_redges[elreso2];
+                            if ((elreso2==elreso) != beyond){atlevel = false; break;}
+                        }
+                        if (!atlevel){continue;}
+                        double w = weight_resos[ind_gal];
+                        double w2 = wpow_resos[2*ind_gal], w3 = wpow_resos[2*ind_gal+1];
+                        double w4 = w46_resos[2*ind_gal], w6 = w46_resos[2*ind_gal+1];
+                        double fc = isinner_resos[ind_gal] + (1.-isinner_resos[ind_gal])*weight_outer;
+                        double fc2 = fc*fc;
+                        const double *wepow = wepow_resos + 7*(long)ind_gal;
+                        int zbin = zbin_resos[ind_gal];
+                        // Sums over the galaxies of the object of w*e_t and its square and cube:
+                        // *  e_t^2 = (|e|^2 + Re(e^2 e^{-4i phi}))/2
+                        // * -e_t^3 = (3 Re(|e|^2 e e^{-2i phi}) + Re(e^3 e^{-6i phi}))/4
+                        double complex phirotc_sq = (rel1*rel1-rel2*rel2-2*I*rel1*rel2)/d2gal;
+                        double wet = -creal(w*(e1_resos[ind_gal]+I*e2_resos[ind_gal])*phirotc_sq);
+                        double wet2 = .5*wepow[2] + .5*creal((wepow[0]+I*wepow[1])*phirotc_sq*phirotc_sq);
+                        double wet3 = -.75*creal((wepow[5]+I*wepow[6])*phirotc_sq)
+                                      -.25*creal((wepow[3]+I*wepow[4])*phirotc_sq*phirotc_sq*phirotc_sq);
+
+                        // The supports are nested, so the object lies within those of radii rmin,...,nbinsr-1
+                        int rmin = nbinsr-1;
+                        while ((rmin>0) && (d2gal <= supp_Q2*radii[rmin-1]*radii[rmin-1])){rmin -= 1;}
+                        for (int indr=rmin; indr<nbinsr; indr++){
+                            int zrbin = zbin*nbinsr+indr;
+                            Qs[indr] = getFilterQ(ind_filter, d2gal/(radii[indr]*radii[indr]));
+                            nextMsn[zrbin] += Qs[indr]*wet;
+                            nextSn[3*zrbin+0] += w;   nextSn[3*zrbin+1] += w2;   nextSn[3*zrbin+2] += w3;
+                            nextSn_w[3*zrbin+0] += fc*w;  nextSn_w[3*zrbin+1] += fc2*w2;  nextSn_w[3*zrbin+2] += fc2*fc*w3;
+                            nextS2n_w[3*zrbin+0] += fc2*w2; nextS2n_w[3*zrbin+1] += fc2*fc2*w4; nextS2n_w[3*zrbin+2] += fc2*fc2*fc2*w6;
+                        }
+                        if (!do_subtractions){continue;}
+                        for (int r1=rmin; r1<nbinsr; r1++){
+                            for (int r2=r1; r2<nbinsr; r2++){
+                                double Q12 = Qs[r1]*Qs[r2];
+                                nextMs2n[(zbin*nbinsr+r1)*nbinsr+r2] += Q12*wet2;
+                                for (int r3=r2; r3<nbinsr; r3++){
+                                    nextMs3n[((zbin*nbinsr+r1)*nbinsr+r2)*nbinsr+r3] += Q12*Qs[r3]*wet3;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Transform to Map3(zi,ri)
+            map3multi_addaperture(nextcovs, nextMsn, nextMs2n, nextMs3n, nextSn, nextSn_w, nextS2n_w,
+                nbinsz, nbinsr, do_subtractions, weight_method, supp_Q2, fraccov_cuts, nfrac_cuts, nzrcombis,
+                tmpMap3+thisthreadshift, tmpwtot_Map3+thisthreadshift);
+        }
+
+        free(rshift_index_matcher); free(rshift_pixs_galind_bounds); free(rshift_pix_gals);
+        free(nextcovs); free(nextMsn); free(nextMs2n); free(nextMs3n);
+        free(nextSn); free(nextSn_w); free(nextS2n_w); free(Qs);
+        free(npix_m); free(npix_t); free(Qpix_m); free(Qpix_t);
+    }
+
+    // Accumulate the Map3 across the threads
+    #pragma omp parallel for num_threads(nthreads)
+    for (int fzrcombi=0; fzrcombi<nfrac_cuts*nzrcombis; fzrcombi++){
+        for (int elthread=0; elthread<nthreads; elthread++){
+            int thisind = elthread*nfrac_cuts*nzrcombis+fzrcombi;
+            Map3[fzrcombi] += tmpMap3[thisind];
+            wtot_Map3[fzrcombi] += tmpwtot_Map3[thisind];
+        }
+        Map3[fzrcombi] /= wtot_Map3[fzrcombi];
+    }
+
+    free(tmpMap3);
+    free(tmpwtot_Map3);
+}
+
 
 // Computes Napn for single aperture scale, taking into account the multiple-counting corrections.              
 void NapnSingleDisc(
