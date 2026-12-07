@@ -84,7 +84,7 @@ def _bin_average_blocks(blocks, weights):
 class GGCovarianceNoTomo:
     """Gaussian covariance of the shear 2PCF from pair, triplet and quadruplet counts.
 
-    Implements Schneider et al. 2002 discrete covariance for GG. Each of the  blocks
+    Implements Schneider et al. 2002 discrete covariance for GG. Each of the blocks
     Cov_pp, Cov_mm and Cov_pm is the sum of the shape noise, the mixed term (triplets)
     and the cosmic variance term (quadruplet densities).
 
@@ -141,7 +141,7 @@ class GGCovarianceNoTomo:
         Count tensors of the ``'discrete'`` methods, or their ``.npy`` files or the ``.npz`` files
         of ``store_multiplets``, which also set the bin centers of the measurement. Measured from
         ``catalog`` if not given. The triplets and the density hold the real Fourier coefficients
-        of their angles, whose number sets ``t_nmaxs`` and ``q_nmaxs``. A density tensor that is 
+        of their angles, whose number sets ``t_nmaxs`` and ``q_nmaxs``. A density tensor that is
         passed is interpolated between its values as they are.
     catalog: dict, optional
         Positions ``ra`` and ``dec`` in deg, and optionally ``weight``, of the catalog on which the
@@ -160,8 +160,9 @@ class GGCovarianceNoTomo:
         ``'spherical'`` for ``ra`` and ``dec`` on the sky, measured on the full sphere, or
         ``'flat2d'`` for Cartesian coordinates in deg. Defaults to ``'spherical'``.
     rmin_pixsize, tree_resos, tree_method, shuffle_pix, memory_bound, verbosity: optional
-        Settings of the orpheus correlators, where ``tree_method`` applies to the quadruplets.
-        Default to ``40``, ``[0, 0.5, 1, 2, 4]``, ``'DoubleTree'``, ``1``, ``512`` and ``1``.
+        Settings of the orpheus correlators, where ``tree_method`` applies to the quadruplets and
+        ``memory_bound`` bounds the memory of their measurement in GB. Default to ``40``,
+        ``[0, 0.5, 1, 2, 4]``, ``'DoubleTree'``, ``1``, ``512`` and ``1``.
     t_rmin_pixsize, t_tree_resos, q_rmin_pixsize, q_tree_resos: optional
         ``rmin_pixsize`` and ``tree_resos`` of the triplet and the quadruplet measurement, which may be
         coarser than those of the pairs. Default to ``rmin_pixsize`` and ``tree_resos``, except
@@ -185,7 +186,7 @@ class GGCovarianceNoTomo:
     * Separations are in arcmin and angles in radians. The count tensors have the shapes (n_r,)
       for the pairs, (n_r*triplet_oversample, n_r*triplet_oversample, n_tm) for the triplets per
       unit angle and (n_qr, n_qr, n_qr, n_qm, n_qm) for the quadruplet density where n_tm/n_qm are
-      related to the correspondin largest multiple as 2*nmax+1.
+      related to the corresponding largest multipole as 2*nmax+1.
     """
 
     def __init__(
@@ -283,12 +284,13 @@ class GGCovarianceNoTomo:
             warnings.warn(
                 "method_quadruplets='discrete' but q_theta_centers / "
                 "q_theta_edges were not provided. The q-tensor will be "
-                "assumed to live on the ξ_± radial grid; queries outside "
+                "assumed to live on the xi_pm radial grid; queries outside "
                 "that range will silently return q=0. Pass q_theta_centers "
                 "/ q_theta_edges matching the orpheus 4PCF binning if your "
                 "q array extends further radially.",
                 RuntimeWarning, stacklevel=2)
-        self.q_theta_centers = (self.theta_centers if q_theta_centers is None else np.asarray(q_theta_centers, dtype=float))
+        self.q_theta_centers = (self.theta_centers if q_theta_centers is None
+                                else np.asarray(q_theta_centers, dtype=float))
         self.q_theta_edges = (self.theta_edges if q_theta_edges is None else np.asarray(q_theta_edges, dtype=float))
         if len(self.q_theta_edges) != len(self.q_theta_centers) + 1:
             raise ValueError("q_theta_edges must have exactly one more entry than q_theta_centers")
@@ -365,8 +367,10 @@ class GGCovarianceNoTomo:
                 "at that bin, above its last bin sets it to zero"
                 % (q_lo, q_hi, self.theta_edges[0], self.phi_grid[-1]), RuntimeWarning,
                 stacklevel=2)
-        self.varphi1_grid = (np.linspace(0., 2.*np.pi, 64, endpoint=False) if varphi1_grid is None else np.asarray(varphi1_grid))
-        self.varphi2_grid = (np.linspace(0., 2.*np.pi, 64, endpoint=False) if varphi2_grid is None else np.asarray(varphi2_grid))
+        self.varphi1_grid = (np.linspace(0., 2.*np.pi, 64, endpoint=False) if varphi1_grid is None
+                             else np.asarray(varphi1_grid))
+        self.varphi2_grid = (np.linspace(0., 2.*np.pi, 64, endpoint=False) if varphi2_grid is None
+                             else np.asarray(varphi2_grid))
         # The quadratures of the sample-variance term drop the parts of the integrand that are odd
         # under a reflection of both pairs, which cancel only on grids that it maps onto themselves
         if not (_mirror_symmetric(self.varphi1_grid) and _mirror_symmetric(self.varphi2_grid)):
@@ -488,7 +492,7 @@ class GGCovarianceNoTomo:
         'quadruplets': {'analytic': 'quadruplets_analytic',
                         'frompairs': 'quadruplets_analytic',
                         'continuous': None}}
-    
+
     # (block, label, q term, r terms, shape noise on the diagonal)
     COVBLOCKS = (('pp', '++', 'qpp', ('rp0', 'rp1'), True),
                  ('mm', '--', 'qmm', ('rm0', 'rm1'), True),
@@ -511,17 +515,17 @@ class GGCovarianceNoTomo:
     # Covariance of any GG statistics #
     ###################################
 
-    def cov_of_statistic(self, 
+    def cov_of_statistic(self,
         filter_type, radii=None, Nmax=None, theta_min=None, theta_max=None,
         cosebi_dps=100, cosebi_nsample=4096,
         return_weights=False,):
         r"""Compute the covariance of a statistic linear in xi_pm, S+02 Eqs. 41 and 42.
 
         .. math::
-        
+
             \mathrm{Cov}(S_a, S_b) = w_a^T\, \mathrm{Cov}_{\xi_\pm}\, w_b
-        
-        for S = sum_i [w_+(theta_i) xi_+(theta_i) + w_-(theta_i) xi_-(theta_i)]. 
+
+        for S = sum_i [w_+(theta_i) xi_+(theta_i) + w_-(theta_i) xi_-(theta_i)].
 
         Parameters
         ----------
@@ -569,8 +573,8 @@ class GGCovarianceNoTomo:
         gg.nzcombis = n
 
         ## 3) Get filter weights
-        # The filters integrate using binsize*theta^2.
-        # Absorb the measure correction into the input correlation.
+        # The filters integrate in logspace (binsize*theta^2) so we absorb the measure correction
+        # into the input correlation.
         corr = np.diff(self.theta_edges) / (gg.binsize*self.theta_centers)
         unit = np.diag(corr).astype(complex)
         zero = np.zeros((n, n), dtype=complex)
@@ -586,6 +590,7 @@ class GGCovarianceNoTomo:
             return (response/corr[np.newaxis, :, np.newaxis]).real.transpose(0, 2, 1)
 
         # Now allocate the filter weights
+        # TODO: Find nicer way to structure output that also includes puremode
         if filter_type == 'Map2':
             if radii is None:
                 raise ValueError("'radii' is required for filter_type='Map2'")
@@ -675,7 +680,7 @@ class GGCovarianceNoTomo:
         return self.D
 
     def getqpp(self):
-        """Mixed term for Cov_pp.S+02 Eq. 32. """
+        """Mixed term for Cov_pp. S+02 Eq. 32."""
         return self._get_qterm(0)
 
     def getqmm(self):
@@ -797,7 +802,7 @@ class GGCovarianceNoTomo:
         xi(r_jk), via the C kernel."""
         nr = len(te) - 1
         nsub_r, n_ang = self.TRIPLET_SUBNODES
-        # Smallest third side of a triplet: 
+        # Smallest third side of a triplet:
         # Both sides at the first radial sub-node, angle at the node closest to 0
         r_min = 2.*(te[0] + .5*(te[1]-te[0])/nsub_r)*np.sin(.5*np.pi/n_ang)
         xi_x, xi_y, logx0, inv_dlogx, xi_n = self._xi_tables_from_splines(
@@ -909,7 +914,7 @@ class GGCovarianceNoTomo:
     ##########################
 
     def getD_continuous(self):
-        r"""Continuous D,  S+02 Eq. 27."""
+        r"""Continuous D. S+02 Eq. 27."""
         ww_factor = self._w2**2 / self._w1**2 if self._w1 != 0 else 0.
         return self.sigma_eps**4 * ww_factor / self.pairs
 
@@ -1951,7 +1956,7 @@ class GGCovariance(GGCovarianceNoTomo):
                         call = (w_type, xi_key_to_idx[(xi_pm, xi_i, xi_j)])
                         slot = q_calls.setdefault(call, len(q_calls))
                         # The shared galaxy carries <w^2>, the other two <w> each
-                        q_scatter.append((out_idx, slot, 
+                        q_scatter.append((out_idx, slot,
                                           .25*self.sigma_eps[shared_a]**2/self.nbar[shared_a] * self._w2/self._w1**2))
 
         # xi tabulated up to the largest separation of the r-terms
