@@ -14,6 +14,10 @@
 
 #define M_PI 3.14159265358979323846
 
+/////////////////////
+// GENERAL HELPERS //
+/////////////////////
+
 // ln(x) of a positive normal x to 1e-3, from its exponent and a cubic in its mantissa
 static inline double log_approx(double x){
 
@@ -54,32 +58,32 @@ static inline double interp1d_eval(
     return y[i] + w*(y[i+1]-y[i]);
 }
 
-// cos, sin, cos(4 x) and sin(4 x) of the n angles x, as four consecutive rows of one allocation,
+// cos, sin, cos(4x) and sin(4x) of the n angles x, as four consecutive rows of one allocation,
 // NULL if it fails
 static double *trig_tables(const double *x, int n){
 
-    double *tab = (double *)orpheus_malloc((size_t)4*n*sizeof(double));
-    if (!tab) return NULL;
+    double *table = (double *)orpheus_malloc((size_t)4*n*sizeof(double));
+    if (!table) return NULL;
     for (int i=0; i<n; i++){
-        tab[i] = cos(x[i]);
-        tab[n+i] = sin(x[i]);
-        tab[2*n+i] = cos(4.*x[i]);
-        tab[3*n+i] = sin(4.*x[i]);
+        table[i] = cos(x[i]);
+        table[n+i] = sin(x[i]);
+        table[2*n+i] = cos(4.*x[i]);
+        table[3*n+i] = sin(4.*x[i]);
     }
-    return tab;
+    return table;
 }
 
-// Real Fourier basis of the angle v with cos c1 and sin s1, m = 2 n + 1 entries, by recurrence, in
-// the blocked order 1, cos(v), ..., cos(n v), sin(v), ..., sin(n v)
+// Real Fourier basis of the angle v with cos c1 and sin s1, m = 2*n+1 entries by recurrence.
+// row = [1, cos(v), ..., cos(nv), sin(v), ..., sin(nv)]
 static inline void fourier_row(double c1, double s1, int m, double *row){
-    double c = 1., s = 0.;
+    double nextcos = 1., nextsin = 0.;
     row[0] = 1.;
     for (int k=1; 2*k<m; k++){
-        double cn = c*c1 - s*s1;
-        s = s*c1 + c*s1;
-        c = cn;
-        row[k] = c;
-        row[m/2+k] = s;
+        double tmpcos = nextcos*c1 - nextsin*s1;
+        nextsin = nextsin*c1 + nextcos*s1;
+        nextcos = tmpcos;
+        row[k] = nextcos;
+        row[m/2+k] = nextsin;
     }
 }
 
@@ -100,15 +104,14 @@ typedef struct {
     double r_min, r_max, logr0, inv_dlogr;
 } Interp4dGrid;
 
-static inline Interp4dGrid interp4d_grid(const double *r_centers, int nr, int cubic){
-
-    return (Interp4dGrid){r_centers, nr, cubic, r_centers[0], r_centers[nr-1], log(r_centers[0]),
-        1./(log(r_centers[1])-log(r_centers[0]))};
-}
-
 // A radial axis of the stencil, n consecutive nodes from first, resolved on its own so that
 // loop-invariant axes can be hoisted out of the SVA kernel
 typedef struct { int first, n; double w[4]; } Interp4dRadial;
+
+static inline Interp4dGrid interp4d_grid(const double *r_centers, int nr, int cubic){
+    return (Interp4dGrid){r_centers, nr, cubic, r_centers[0], r_centers[nr-1], log(r_centers[0]),
+        1./(log(r_centers[1])-log(r_centers[0]))};
+}
 
 // Log-uniform radial axis: zero above the grid, nearest neighbour below it, and in between linear
 // in t or Catmull-Rom in log t, which is linear in the first and the last interval
@@ -150,17 +153,19 @@ static inline __attribute__((always_inline)) Interp4dRadial interp4d_axis_r(
 // Quadruplet (SVA) integral //
 ///////////////////////////////
 
-// Notation and steps follow the note on the SVA integral, docs/source/notes/sva_collapse.pdf:
-// pair a has length theta1 and angle varphi1, pair b length theta2 and angle varphi2, and phi
-// links the two pairs along the x axis. xi_a and xi_b are evaluated at the separations psi_a = phi
-// - theta1 e(varphi1) and psi_b = phi + theta2 e(varphi2) of polar angles varphi_a and varphi_b
-// (Eq. 5), and the density at the spokes (phi, theta1, |psi_b|) of angles (0, varphi1, varphi_b).
-// In the names, t1, t2 stand for theta1, theta2 and v1, v2, va, vb for varphi1, varphi2, varphi_a,
-// varphi_b.
+// Notation and setup:
+// * pair a has length theta1 and angle varphi1, pair b length theta2 and angle varphi2, and phi
+//  links the two pairs along the x axis.
+// * xi_a and xi_b are evaluated at the separations
+//   psi_a = phi - theta1 e(varphi1) and psi_b = phi + theta2 e(varphi2)
+//   of polar angles varphi_a and varphi_b and the density at the spokes (phi, theta1, |psi_b|)
+//   of angles (0, varphi1, varphi_b).
+// * In the names, t1, t2 stand for theta1, theta2 and v1, v2, va, vb for varphi1, varphi2, varphi_a,
+//   varphi_b.
 
 // The angular weights w_ids 0-4 of rp0, rp1, rm0, rm1 and rpm, 1, cos(4*(va-vb)),
 // cos(4*(v1+v2-va-vb)), cos(4*(v1-v2)) and 2*cos(4*(v2-vb)), as sums of sva_nterms (T_X) products
-// c_t f^a_t f^b_t of a pair-a and a pair-b factor (step f, Table 3). The factors 0-6 of a pair of
+// c_t f^a_t f^b_t of a pair-a and a pair-b factor. The factors 0-6 of a pair of
 // angle v and separation angle vpsi are 1, cos(4*vpsi), sin(4*vpsi), cos(4*(v-vpsi)),
 // sin(4*(v-vpsi)), cos(4*v) and sin(4*v).
 #define SVA_NFAC 7
@@ -170,7 +175,7 @@ static const int sva_factor_a[5][2] = {{0, 0}, {1, 2}, {3, 4}, {5, 6}, {0, 0}};
 static const int sva_factor_b[5][2] = {{0, 0}, {1, 2}, {3, 4}, {5, 6}, {3, 0}};
 
 // Separations psi = phi + sgn*theta*e(v) of one pair on its n varphi nodes, psi_a for sgn = -1 and
-// psi_b for sgn = 1 (Eq. 5): lengths, polar angles vpsi and the cos and sin of 4*vpsi
+// psi_b for sgn = 1: lengths, polar angles vpsi and the cos and sin of 4*vpsi
 static void sva_separations(
     double phi, double theta, double sgn, const double *cos_v, const double *sin_v, int n,
     double *abs_psi, double *vpsi, double *cos4vpsi, double *sin4vpsi){
@@ -184,7 +189,7 @@ static void sva_separations(
     }
 }
 
-// The SVA_NFAC factors f_t (Table 3) of one pair on its n varphi nodes, rows (SVA_NFAC, n)
+// The SVA_NFAC factors f_t of one pair on its n varphi nodes, rows (SVA_NFAC, n)
 static void sva_factor_rows(
     const double *cos4v, const double *sin4v, const double *cos4vpsi, const double *sin4vpsi, int n,
     double *rows){
@@ -200,8 +205,8 @@ static void sva_factor_rows(
     }
 }
 
-// Cosmic-variance (r-term) integral of all callbacks, Eq. 6 (h) without its prefactor 2 pi A/(N_1
-// N_2): per (theta1, theta2) node the phi sum of xi_a q xi_b times the angular weight over the
+// Cosmic-variance (r-term) integral of all callbacks:
+// Per (theta1, theta2) node the phi sum of xi_a q xi_b times the angular weight over the
 // (varphi1, varphi2) grid, added to results (n_out, n_r, n_r)
 void quadruplet_sva_integrate(
     const double *phi_grid, const double *phi_w, int n_phi, int n_r,
@@ -231,8 +236,8 @@ void quadruplet_sva_integrate(
 
     // Density q = q_const s(phi) s(theta1) s(theta2) C, q_const = s = 1 for a measured one and
     // C = 1 for the idealised ones, with C = q_array (q_nr, q_nr, q_nr, n_modes, n_modes) the real
-    // Fourier coefficients 1, cos(n a), sin(n a) of a = phi12, phi13 on the radial knots
-    // q_r_centers (Eq. 4): its radial grid, linear or with q_cubic cubic, and the points N_st of
+    // Fourier coefficients 1, cos(na), sin(na) of a = phi12, phi13 on the radial knots
+    // q_r_centers: its radial grid, linear or with q_cubic cubic, and the points N_st of
     // its stencil
     Interp4dGrid grid = interp4d_grid(q_r_centers, q_nr, q_cubic);
     int n_stencil = grid.cubic ? 4 : 2;
@@ -371,7 +376,7 @@ void quadruplet_sva_integrate(
         for (int phi0=0; phi0<n_phi_run; phi0+=n_slots){
             int n_run = n_phi-phi0 < n_slots ? n_phi-phi0 : n_slots;
 
-            // Slice C_phi (Eq. 7, slice): q_array at t1 = phi, transposed to (iota, kappa, beta,
+            // Slice C_phi: q_array at t1 = phi, transposed to (iota, kappa, beta,
             // alpha) so that the modes alpha of varphi1 are contiguous, both in the blocked order
             // of fourier_row, in which the cosine and the sine modes each form a contiguous block
             #pragma omp for schedule(static)
@@ -395,7 +400,7 @@ void quadruplet_sva_integrate(
                 }
             }
 
-            // Projections g_hat of pair a (step g, Eq. 7 g_hat): per theta1 node and pair of xi
+            // Projections g_hat of pair a: per theta1 node and pair of xi
             // table and factor, g = xi_a f^a_t times the varphi1 weights, summed onto the modes
             // Y_alpha(varphi1)
             #pragma omp for schedule(dynamic, 4)
@@ -489,7 +494,7 @@ void quadruplet_sva_integrate(
                     if (n_kappa == 0) continue;
                     int n_kb = n_kappa*n_modes;
 
-                    // Projections h_hat of pair b (step g, Eq. 7 h_hat): per pair of xi table and
+                    // Projections h_hat of pair b: per pair of xi table and
                     // factor, h = xi_b f^b_t times the varphi2 weights, summed onto the (kappa,
                     // beta) knots with R_kappa(|psi_b|) Y_beta(varphi_b)
                     for (int ifb=0; ifb<n_fb; ifb++){
@@ -510,7 +515,7 @@ void quadruplet_sva_integrate(
                         }
                     }
 
-                    // Contraction P of h_hat with the slice (step h, Eq. 7 P) on the theta1 knots
+                    // Contraction P of h_hat with the slice on the theta1 knots
                     // iota_lo to iota_hi, over (F_b, iota, alpha). A reflection about the x axis
                     // leaves the r-terms unchanged and flips the sign of the cosine-sine blocks of
                     // C, so only the modes alpha of the parity of beta enter, exactly so on varphi
@@ -531,7 +536,7 @@ void quadruplet_sva_integrate(
                         }
                     }
 
-                    // Terms (step h, Eq. 7 terms): P at each theta1 node, the sum of R_iota P over
+                    // Terms: P at each theta1 node, the sum of R_iota P over
                     // iota, then per callback the sum of c_t g_hat P over its terms t and the modes
                     // alpha, times the radial weights omega_s omega_s' s(theta1) s(theta2)
                     for (int it1=0; it1<n_t1; it1++){
@@ -567,7 +572,7 @@ void quadruplet_sva_integrate(
                     }
                 }
 
-                // Phi quadrature (step e): add the column times w_p phi_p q_const s(phi) to row ib2
+                // Phi quadrature: add the column times w_p phi_p q_const s(phi) to row ib2
                 // of the transposed results, or of the slot of phi. The product is taken apart from
                 // the sum, which FMA contraction would otherwise round differently for the two.
                 double phi_weight = phi*phi_w[iphi]*(q_const*sup_phi[iphi]);

@@ -7,7 +7,7 @@
 // Quadruplet (SVA) integral //
 ///////////////////////////////
 
-// Cosmic-variance (r-term) integral of all callbacks over the phi grid, Eq. 6 (h) of the SVA note
+// Cosmic-variance (r-term) integral of all callbacks over the phi grid
 void quadruplet_sva_integrate(const double *phi_grid, const double *phi_w,
                               int n_phi, int n_r,
                               const double *theta1_nodes,
