@@ -354,6 +354,20 @@ parallelised C kernels.
 
 #### Fixed
 
+* **`Direct_Map3Unequal` ignored `multicountcorr`.** Its kernel always used the full products of
+  the per-radius aperture sums, so every Map3 kept the triplets in which a galaxy enters more
+  than once. For a noisy catalog this adds the shape-noise variance of one aperture times the
+  field mean of another, which does not average away for a large aperture: on SLICS with
+  `sigma_eps=0.26` the scatter of (2', 2', 32') over 138 lines of sight was 3-8 times that
+  of the GGG estimate and correlated with it at 0.37. With `multicountcorr=True`, the default,
+  the kernel now subtracts the pair and triplet sums over each galaxy across the three radii,
+  and the weights follow the same distinct-triplet form as in `Direct_MapnEqual`. Single
+  apertures match an explicit sum over distinct triplets to 1e-15, and the (R, R, R) entries
+  equal `Direct_MapnEqual` on the same aperture grid
+  (`test_direct_map3_unequal_counts_distinct_galaxy_triplets`,
+  `test_direct_map3_unequal_diagonal_matches_the_equal_scale_estimator`). Apertures without
+  any triplet no longer add a NaN, and the coverage loop evaluates the filter only within the
+  aperture.
 * **The tree estimators dropped the multiplets of distinct galaxies that share a cell.** The
   multiple-counting corrections subtract, for legs ending in one radial bin, the terms in which
   two or three legs land on the same object. For a reduced cell they took the powers of its

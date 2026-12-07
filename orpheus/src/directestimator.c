@@ -830,10 +830,78 @@ void singleAp_MapnSingleEonlyDisc(
     //           R2_ap,R2_ap_d, max_d, R_ap, R_ap+max_d, counts[1], Sn[0*max_order], Sn[0*max_order+1], Msn[0*max_order]);
 }
 
-// Computes Mapn for single aperture scale, taking into account the multiple-counting corrections.
-// Weight methods:
-//  * 0 --> Identity weights
-//  * 1 --> Inverse shape noise weights               
+// Adds the Map3 of one aperture to all (z1<=z2<=z3, r1<=r2<=r3) and coverage cuts it passes.
+// Map3 and wtot_Map3 have shape (nfrac_cuts, nzrcombis)
+static void map3multi_addaperture(
+    const double *covs, const double *Msn, const double *Ms2n, const double *Ms3n,
+    const double *Sn, const double *Sn_w, const double *S2n_w, int nbinsz, int nbinsr,
+    int do_subtractions, int weight_method, double supp_Q2,
+    const double *fraccov_cuts, int nfrac_cuts, int nzrcombis, double *Map3, double *wtot_Map3){
+
+    int zrcindex, zrbin1, zrbin2, zrbin3, thisind, elcov_cut;
+    double cov0max, cov1max, Map3nom, Map3denom, Map3varnom, Map3vardenom, Map3_w;
+    zrcindex=0;
+    for (int zbin1=0; zbin1<nbinsz; zbin1++){
+        for (int zbin2=zbin1; zbin2<nbinsz; zbin2++){
+            for (int zbin3=zbin2; zbin3<nbinsz; zbin3++){
+                for (int rbin1=0; rbin1<nbinsr; rbin1++){
+                    for (int rbin2=rbin1; rbin2<nbinsr; rbin2++){
+                        for (int rbin3=rbin2; rbin3<nbinsr; rbin3++){
+                            // Do base allocation
+                            zrbin1=zbin1*nbinsr+rbin1; zrbin2=zbin2*nbinsr+rbin2; zrbin3=zbin3*nbinsr+rbin3;
+                            cov0max = mymax(covs[0*nbinsr+rbin3], mymax(covs[0*nbinsr+rbin1],covs[0*nbinsr+rbin2]));
+                            cov1max = mymax(covs[1*nbinsr+rbin3],mymax(covs[1*nbinsr+rbin1],covs[1*nbinsr+rbin2]));
+                            Map3nom = Msn[zrbin1] * Msn[zrbin2] * Msn[zrbin3];
+                            Map3denom = Sn[3*zrbin1] * Sn[3*zrbin2] * Sn[3*zrbin3];
+                            Map3vardenom = Sn_w[3*zrbin1] * Sn_w[3*zrbin2] * Sn_w[3*zrbin3];
+                            Map3varnom = S2n_w[3*zrbin1] * S2n_w[3*zrbin2] * S2n_w[3*zrbin3];
+                            // Do subtractions (i=j, j=k, i=j & i=j=k)
+                            if (do_subtractions && (zbin1==zbin2)){
+                                Map3nom -= Ms2n[zrbin1*nbinsr+rbin2] * Msn[zrbin3];
+                                Map3denom -= Sn[3*zrbin1+1] * Sn[3*zrbin3];
+                                Map3vardenom -= Sn_w[3*zrbin1+1] * Sn_w[3*zrbin3];
+                                Map3varnom -= S2n_w[3*zrbin1+1] * S2n_w[3*zrbin3];
+                            }
+                            if (do_subtractions && (zbin2==zbin3)){
+                                Map3nom -= Ms2n[zrbin2*nbinsr+rbin3] * Msn[zrbin1];
+                                Map3denom -= Sn[3*zrbin2+1] * Sn[3*zrbin1];
+                                Map3vardenom -= Sn_w[3*zrbin2+1] * Sn_w[3*zrbin1];
+                                Map3varnom -= S2n_w[3*zrbin2+1] * S2n_w[3*zrbin1];
+                            }
+                            if (do_subtractions && (zbin1==zbin3)){
+                                Map3nom -= Ms2n[zrbin1*nbinsr+rbin3] * Msn[zrbin2];
+                                Map3denom -= Sn[3*zrbin1+1] * Sn[3*zrbin2];
+                                Map3vardenom -= Sn_w[3*zrbin1+1] * Sn_w[3*zrbin2];
+                                Map3varnom -= S2n_w[3*zrbin1+1] * S2n_w[3*zrbin2];
+                                Map3nom += 2.*Ms3n[(zrbin1*nbinsr+rbin2)*nbinsr+rbin3];
+                                Map3denom += 2.*Sn[3*zrbin1+2];
+                                Map3vardenom += 2.*Sn_w[3*zrbin1+2];
+                                Map3varnom += 2.*S2n_w[3*zrbin1+2];
+                            }
+                            // Apertures without any multiplet do not contribute
+                            Map3_w = 0.;
+                            if ((weight_method==0) && (Map3denom!=0)){Map3_w = 1.;}
+                            if ((weight_method==1) && (Map3denom!=0) && (Map3varnom!=0)){Map3_w = Map3vardenom*Map3vardenom/Map3varnom;}
+                            // Apply coverage cuts
+                            for (elcov_cut=1;elcov_cut<=nfrac_cuts;elcov_cut++){
+                                if (Map3_w==0){break;}
+                                if ((cov0max>fraccov_cuts[nfrac_cuts-elcov_cut])||
+                                    (cov1max>fraccov_cuts[nfrac_cuts-elcov_cut])){break;}
+                                thisind = (nfrac_cuts-elcov_cut)*nzrcombis + zrcindex;
+                                Map3[thisind] += Map3_w * supp_Q2*supp_Q2*supp_Q2 * Map3nom/Map3denom;
+                                wtot_Map3[thisind] += Map3_w;
+                            }
+                            zrcindex += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Computes Map^3 for all aperture radius triplets r1<=r2<=r3. If do_subtractions is set, the multiplets
+// using a galaxy more than once are removed. Weight methods: 0 --> Identity, 1 --> Inverse shape noise.
 void Map3MultiEonlyDisc(
     double *radii, int nbinsr, double *centers_1, double *centers_2, int ncenters,
     int max_order, int ind_filter, int weight_method, int do_subtractions, double weight_outer, double weight_inpainted, 
@@ -849,50 +917,43 @@ void Map3MultiEonlyDisc(
     double *tmpwtot_Map3 = orpheus_calloc(nthreads*nfrac_cuts*nzrcombis, sizeof(double));
     // Bail out rather than dereference a failed allocation
     if (orpheus_get_error()){free(tmpMap3); free(tmpwtot_Map3); return;}
-    //printf("Now entering parallel region\n");
     
     #pragma omp parallel for num_threads(nthreads)
     for (int elthread=0; elthread<nthreads; elthread++){
-        //printf("Entered parallel region %d\n",elthread);
-        int ind_ap, elcov_cut;
+        int ind_ap;
         int nbinszr = nbinsz*nbinsr;
-        double *nextcounts = orpheus_calloc(3*nbinszr, sizeof(double));
+        // Power sums over the galaxies within the support of each radius, with x_a = w*Q_a*e_t
+        //  * nextMsn:  sum x_a, shape (nbinsz, nbinsr)
+        //  * nextMs2n: sum x_a*x_b for a<=b, shape (nbinsz, nbinsr, nbinsr)
+        //  * nextMs3n: sum x_a*x_b*x_c for a<=b<=c, shape (nbinsz, nbinsr, nbinsr, nbinsr)
+        //  * nextSn, nextSn_w, nextS2n_w: sum of w^k, wc^k, wc^(2k) for k=1,2,3, shape (nbinsz, nbinsr, 3)
         double *nextcovs = orpheus_calloc(2*nbinsr, sizeof(double));
         double *nextMsn = orpheus_calloc(nbinszr, sizeof(double));
-        double *nextSn = orpheus_calloc(nbinszr, sizeof(double));
-        double *nextSn_w = orpheus_calloc(nbinszr, sizeof(double));
-        double *nextS2n_w = orpheus_calloc(nbinszr, sizeof(double));
-        
-        //double *nextMapn = orpheus_calloc(nfrac_cuts*nzrcombis, sizeof(double));
-        //double *nextMapn_var = orpheus_calloc(nfrac_cuts*nzrcombis, sizeof(double));
+        double *nextMs2n = orpheus_calloc(nbinszr*nbinsr, sizeof(double));
+        double *nextMs3n = orpheus_calloc(nbinszr*nbinsr*nbinsr, sizeof(double));
+        double *nextSn = orpheus_calloc(3*nbinszr, sizeof(double));
+        double *nextSn_w = orpheus_calloc(3*nbinszr, sizeof(double));
+        double *nextS2n_w = orpheus_calloc(3*nbinszr, sizeof(double));
+        double *xs = orpheus_calloc(nbinsr, sizeof(double));
+        double *npix_m = orpheus_calloc(nbinsr, sizeof(double));
+        double *npix_t = orpheus_calloc(nbinsr, sizeof(double));
+        double *Qpix_m = orpheus_calloc(nbinsr, sizeof(double));
+        double *Qpix_t = orpheus_calloc(nbinsr, sizeof(double));
         
         int thisthreadshift = elthread*nfrac_cuts*nzrcombis;
         
-        //printf("%d %d \n ",ncenters, thread_nzcombis);
-        //printf("Done preps for parallel region %d\n",elthread);
         for (ind_ap=0; ind_ap<ncenters; ind_ap++){
             if ((ind_ap%nthreads)!=elthread){continue;}
-            //if (elthread==0){printf("Starting ap %d/%d on thread %d\n",ind_ap+1,ncenters,elthread);}
-            if (elthread==0){
-                //for (order=1; order<=max_order; order++){
-                //    printf("%d %d %d %d %d %d \n ",
-                //           ncenters, ind_ap, nbinsz, order, factorials_zcombis[nbinsz+order-1],
-                //           zcombis_order(nbinsz, order, factorials_zcombis));
-                //}
-                //printf("Tot: %d \n ", thread_nzcombis);
-            }
 
             double center_1 = centers_1[ind_ap];
             double center_2 = centers_2[ind_ap];
 
-            double *npix_m = orpheus_calloc(nbinsr, sizeof(double));
-            double *npix_t = orpheus_calloc(nbinsr, sizeof(double));
-            double *Qpix_m = orpheus_calloc(nbinsr, sizeof(double));
-            double *Qpix_t = orpheus_calloc(nbinsr, sizeof(double));
-
+            for (int indr=0; indr<nbinsr; indr++){npix_m[indr]=0; npix_t[indr]=0; Qpix_m[indr]=0; Qpix_t[indr]=0;}
             for (int indr=0; indr<2*nbinsr; indr++){nextcovs[indr]=0;}
-            for (int indr=0; indr<nbinszr; indr++){ nextMsn[indr]=0;nextSn[indr]=0;nextSn_w[indr]=0;nextS2n_w[indr]=0;}
-            for (int indr=0; indr<3*nbinszr; indr++){nextcounts[indr]=0;}
+            for (int indr=0; indr<nbinszr; indr++){nextMsn[indr]=0;}
+            for (int indr=0; indr<nbinszr*nbinsr; indr++){nextMs2n[indr]=0;}
+            for (int indr=0; indr<nbinszr*nbinsr*nbinsr; indr++){nextMs3n[indr]=0;}
+            for (int indr=0; indr<3*nbinszr; indr++){nextSn[indr]=0; nextSn_w[indr]=0; nextS2n_w[indr]=0;}
 
             // Variables for counting components
             // Helper precomputations
@@ -907,18 +968,14 @@ void Map3MultiEonlyDisc(
             double pix_center1, pix_center2, dpix_ap_sq;
             bool pixinap, badpixel;
             // All the indices
-            int ind_pix1, ind_pix2, ind_raw, ind_red, ind_inpix, ind_gal, zbin, zrbin;
+            int ind_pix1, ind_pix2, ind_raw, ind_red, ind_inpix, ind_gal, zbin, zrbin, rmin;
             // Helper variables being used for the actual Mapn computation
             double complex phirotc_sq;
-            double rel1, rel2, d2gal, w, wc, frac_insurvey, et, Qval;
+            double rel1, rel2, d2gal, w, wc, wc2, frac_insurvey, et;
             
             int npix = mask1_n*mask2_n; 
             double supp_filter = getFilterSupp(ind_filter);
             double supp_Q2 = supp_filter*supp_filter;
-            //int pix1_lower = mymin( mask1_n-1, mymax(0, (int) floor((center_1 - (supp_filter*R_ap+mask1_d) - mask1_start)/mask1_d)));
-            //int pix1_upper = mymin( mask1_n-1, mymax(0, (int) floor((center_1 + (supp_filter*R_ap+mask1_d) - mask1_start)/mask1_d)));
-            //int pix2_lower = mymin( mask2_n-1, mymax(0, (int) floor((center_2 - (supp_filter*R_ap+mask2_d) - mask2_start)/mask2_d)));
-            //int pix2_upper = mymin( mask2_n-1, mymax(0, (int) floor((center_2 + (supp_filter*R_ap+mask2_d) - mask2_start)/mask2_d)));
             int pix1_lower = (int) floor((center_1 - (supp_filter*R_ap_max+mask1_d) - mask1_start)/mask1_d);
             int pix1_upper = (int) floor((center_1 + (supp_filter*R_ap_max+mask1_d) - mask1_start)/mask1_d);
             int pix2_lower = (int) floor((center_2 - (supp_filter*R_ap_max+mask2_d) - mask2_start)/mask2_d);
@@ -950,15 +1007,13 @@ void Map3MultiEonlyDisc(
                                 ind_pix1>=mask1_n || ind_pix2>=mask2_n);
 
                     // Update coverage fraction for each radius
-                     for (int indr=0; indr<nbinsr; indr++){ 
+                    for (int indr=0; indr<nbinsr; indr++){
                         R2_ap = radii[indr]*radii[indr];
                         pixinap = dpix_ap_sq <= supp_Q2*R2_ap;
+                        if (!pixinap){continue;}
                         Qpix = getFilterQ(ind_filter, dpix_ap_sq/R2_ap);
-                        if (badpixel && pixinap){
-                            npix_m[indr]+=1; Qpix_m[indr]+=Qpix;npix_t[indr]+=1; Qpix_t[indr]+=Qpix;} 
-                        if (!badpixel && pixinap){
-                            mask_frac = mask[ind_raw];
-                            npix_m[indr]+=mask_frac; Qpix_m[indr]+=mask_frac*Qpix; npix_t[indr]+=1; Qpix_t[indr]+=Qpix; }
+                        mask_frac = badpixel ? 1. : mask[ind_raw];
+                        npix_m[indr]+=mask_frac; Qpix_m[indr]+=mask_frac*Qpix; npix_t[indr]+=1; Qpix_t[indr]+=Qpix;
                     }
                     if (badpixel){continue;}
                     
@@ -967,10 +1022,7 @@ void Map3MultiEonlyDisc(
                     if (ind_red==-1){continue;}
                     lower = pixs_galind_bounds[ind_red];
                     upper = pixs_galind_bounds[ind_red+1];
-                    //printf("Go through galaxies in this pixel %d (%d %d)\n",ind_red,lower,upper);
                     for (ind_inpix=lower; ind_inpix<upper; ind_inpix++){
-                    // Check in which aperture radii the galaxy fits and update corresponding Map and Norm
-                    
                         ind_gal = pix_gals[ind_inpix];
                         rel1 = pos1[ind_gal]-center_1;
                         rel2 = pos2[ind_gal]-center_2;
@@ -985,27 +1037,31 @@ void Map3MultiEonlyDisc(
                         wc = w * (
                             (1.-frac_inpainted)*(frac_insurvey + (1.-frac_insurvey)*weight_outer) +
                             frac_inpainted*weight_inpainted*(frac_insurvey + (1.-frac_insurvey)*weight_outer));
+                        wc2 = wc*wc;
                         phirotc_sq = (rel1*rel1-rel2*rel2-2*I*rel1*rel2)/d2gal;
                         et = -creal(g[ind_gal]*phirotc_sq);
                         zbin = zbins[ind_gal];
 
-                        for (int indr=0; indr<nbinsr; indr++){
+                        // The supports are nested, so the galaxy lies within those of radii rmin,...,nbinsr-1
+                        rmin = nbinsr-1;
+                        while ((rmin>0) && (d2gal <= supp_Q2*radii[rmin-1]*radii[rmin-1])){rmin -= 1;}
+                        for (int indr=rmin; indr<nbinsr; indr++){
                             zrbin = zbin*nbinsr+indr;
-                            R2_ap = radii[indr]*radii[indr];
-                            if (d2gal > supp_Q2*R2_ap){continue;}
-                            //printf("Start allocating stuff for next galaxy\n");
-                            Qval = getFilterQ(ind_filter, d2gal/R2_ap);
-                            //printf(" Got main quantities\n");
-
-                            // Update raw/weighted counts
-                            nextcounts[0*nbinszr + zrbin] += 1;
-                            nextcounts[1*nbinszr + zrbin] += w;
-                            nextcounts[2*nbinszr + zrbin] += wc;
-
-                            nextMsn[zrbin]   +=  w*Qval*et;
-                            nextSn[zrbin]    +=  w;
-                            nextSn_w[zrbin]  +=  wc;
-                            nextS2n_w[zrbin] +=  wc*wc;
+                            xs[indr] = w*getFilterQ(ind_filter, d2gal/(radii[indr]*radii[indr]))*et;
+                            nextMsn[zrbin] += xs[indr];
+                            nextSn[3*zrbin+0] += w;   nextSn[3*zrbin+1] += w*w;   nextSn[3*zrbin+2] += w*w*w;
+                            nextSn_w[3*zrbin+0] += wc;  nextSn_w[3*zrbin+1] += wc2;  nextSn_w[3*zrbin+2] += wc2*wc;
+                            nextS2n_w[3*zrbin+0] += wc2; nextS2n_w[3*zrbin+1] += wc2*wc2; nextS2n_w[3*zrbin+2] += wc2*wc2*wc2;
+                        }
+                        if (!do_subtractions){continue;}
+                        for (int r1=rmin; r1<nbinsr; r1++){
+                            for (int r2=r1; r2<nbinsr; r2++){
+                                double x12 = xs[r1]*xs[r2];
+                                nextMs2n[(zbin*nbinsr+r1)*nbinsr+r2] += x12;
+                                for (int r3=r2; r3<nbinsr; r3++){
+                                    nextMs3n[((zbin*nbinsr+r1)*nbinsr+r2)*nbinsr+r3] += x12*xs[r3];
+                                }
+                            }
                         }
                     }
                 }
@@ -1017,54 +1073,21 @@ void Map3MultiEonlyDisc(
                 nextcovs[1*nbinsr+indr] = Qpix_m[indr]/Qpix_t[indr];
             }
 
-            // Transform to Mapn(zi)
-            int zrcindex, zrbin1, zrbin2, zrbin3, thisind;
-            double cov0max, cov1max, Map3nom, Map3denom, Map3varnom, Map3vardenom, Map3_w = 0.;
-            zrcindex=0; 
-            for (int zbin1=0; zbin1<nbinsz; zbin1++){
-                for (int zbin2=zbin1; zbin2<nbinsz; zbin2++){
-                    for (int zbin3=zbin2; zbin3<nbinsz; zbin3++){
-                        for (int rbin1=0; rbin1<nbinsr; rbin1++){
-                            for (int rbin2=rbin1; rbin2<nbinsr; rbin2++){
-                                for (int rbin3=rbin2; rbin3<nbinsr; rbin3++){
-                                    zrbin1=zbin1*nbinsr+rbin1; zrbin2=zbin2*nbinsr+rbin2; zrbin3=zbin3*nbinsr+rbin3; 
-                                    cov0max = mymax(nextcovs[0*nbinsr+rbin3], mymax(nextcovs[0*nbinsr+rbin1],nextcovs[0*nbinsr+rbin2]));
-                                    cov1max = mymax(nextcovs[1*nbinsr+rbin3],mymax(nextcovs[1*nbinsr+rbin1],nextcovs[1*nbinsr+rbin2]));
-                                    Map3nom = supp_Q2*supp_Q2*supp_Q2 *nextMsn[zrbin1] * nextMsn[zrbin2] * nextMsn[zrbin3];
-                                    Map3denom = nextSn[zrbin1] * nextSn[zrbin2] * nextSn[zrbin3];
-                                    Map3vardenom =  nextSn_w[zrbin1] * nextSn_w[zrbin2] * nextSn_w[zrbin3];
-                                    Map3varnom =  nextS2n_w[zrbin1] * nextS2n_w[zrbin2] * nextS2n_w[zrbin3];
-                                    if (weight_method==0){Map3_w = 1.;}
-                                    if ((weight_method==1) && (Map3varnom!=0)){Map3_w = Map3vardenom*Map3vardenom/Map3varnom;}
-                                    if ((weight_method==1) && (Map3varnom==0)){Map3_w = 0;}
-                                    // Apply coverage cuts
-                                    for (elcov_cut=1;elcov_cut<=nfrac_cuts;elcov_cut++){  
-                                        if ((cov0max>fraccov_cuts[nfrac_cuts-elcov_cut])|| 
-                                            (cov1max>fraccov_cuts[nfrac_cuts-elcov_cut])){break;}
-                                        thisind = thisthreadshift + (nfrac_cuts-elcov_cut)*nzrcombis + zrcindex;
-                                        tmpMap3[thisind] += Map3_w * Map3nom/Map3denom;
-                                        tmpwtot_Map3[thisind] += Map3_w;
-                                    }
-                                    zrcindex += 1;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            free(npix_m); free(npix_t) ;free(Qpix_m); free(Qpix_t);
+            // Transform to Map3(zi,ri)
+            map3multi_addaperture(nextcovs, nextMsn, nextMs2n, nextMs3n, nextSn, nextSn_w, nextS2n_w,
+                nbinsz, nbinsr, do_subtractions, weight_method, supp_Q2, fraccov_cuts, nfrac_cuts, nzrcombis,
+                tmpMap3+thisthreadshift, tmpwtot_Map3+thisthreadshift);
         }
         
-        free(nextcounts);
         free(nextcovs);
         free(nextMsn);
+        free(nextMs2n);
+        free(nextMs3n);
         free(nextSn);
         free(nextSn_w);
         free(nextS2n_w);
-        
-        //free(nextMap3);
-        //free(nextMap3_var);
+        free(xs);
+        free(npix_m); free(npix_t); free(Qpix_m); free(Qpix_t);
     }
     
     // Accumulate the Mapn across the threads

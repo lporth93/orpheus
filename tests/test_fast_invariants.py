@@ -136,6 +136,18 @@ def direct_catalogs():
         cat.create_mask(method="Basic", pixsize=4.)
     return shear, scalar
 
+# A dense tomographic shape catalog with its mask, so that small apertures hold many galaxies
+@pytest.fixture(scope="module")
+def dense_direct_catalog():
+    rng = np.random.default_rng(76)
+    box, ngal = 100., 8000
+    cat = SpinTracerCatalog(spin=2, pos1=rng.uniform(0., box, ngal), pos2=rng.uniform(0., box, ngal),
+                            tracer_1=rng.normal(0., .3, ngal), tracer_2=rng.normal(0., .3, ngal),
+                            weight=rng.uniform(.5, 1.5, ngal), zbins=rng.integers(0, 2, ngal),
+                            geometry='flat2d')
+    cat.create_mask(method="Basic", pixsize=1.)
+    return cat
+
 # A small full-sky catalog
 @pytest.fixture(scope="module")
 def sky_catalog_for_hashing():
@@ -750,6 +762,52 @@ def test_reprojecting_from_x_matches_a_direct_centroid_transform(shear_catalog):
     assert viax.projection == 'Centroid'
     assert np.shape(viax.npcf) == np.shape(direct.npcf)
     assert np.isfinite(np.asarray(viax.npcf)).all()
+
+# Map3 at unequal scales only counts triplets of distinct galaxies, which we check on a single
+# aperture against an explicit sum over those triplets
+def test_direct_map3_unequal_counts_distinct_galaxy_triplets(dense_direct_catalog, monkeypatch):
+    cat = dense_direct_catalog
+    radii, supp, center = np.array([2., 3., 4.5]), 4., (51.3, 48.7)
+    inst = Direct_Map3Unequal(Rmin=radii[0], Rmax=radii[-1], nbinsr=len(radii), nthreads=NTHREADS,
+                              ap_weights="Identity", frac_covs=[1.])
+    monkeypatch.setattr(inst, "get_pixelization",
+                        lambda *args, **kwargs: (np.array([center[0]]), np.array([center[1]])))
+    map3, _ = inst.process_discrete(cat, dotomo=True)
+    # Weighted tangential shapes x and weights u of the galaxies within the support of each radius
+    rel = cat.pos1 - center[0] + 1j*(cat.pos2 - center[1])
+    sel = np.abs(rel) <= supp*radii[-1]
+    rel, w, zbins = rel[sel], cat.weight[sel], cat.zbins[sel]
+    d2 = np.abs(rel)**2
+    etan = -np.real((cat.tracer_1[sel] + 1j*cat.tracer_2[sel])*np.conj(rel)**2/d2)
+    insupp = d2 <= (supp*radii[:, None])**2
+    q = d2/(4.*radii[:, None]**2)*np.exp(-d2/(2.*radii[:, None]**2))
+    x = np.where(insupp, w*q*etan, 0.)
+    u = np.where(insupp, w, 0.)
+    def distinct(a, b, c):
+        return sum(a[i]*np.sum(np.delete(b, i)*(c.sum() - c[i] - np.delete(c, i))) for i in range(len(a)))
+    expected = []
+    for zc in combinations_with_replacement(range(cat.nbinsz), 3):
+        for rc in combinations_with_replacement(range(len(radii)), 3):
+            legs = [(zbins == zc[i])*x[rc[i]] for i in range(3)], [(zbins == zc[i])*u[rc[i]] for i in range(3)]
+            expected.append(supp**6*distinct(*legs[0])/distinct(*legs[1]))
+    assert _deviation(expected, map3[0]) < RTOL_EXACT
+
+# The diagonal radius triplets of Map3 at unequal scales are the equal-scale Map3 on the same aperture grid
+def test_direct_map3_unequal_diagonal_matches_the_equal_scale_estimator(dense_direct_catalog):
+    cat = dense_direct_catalog
+    radii = np.array([2., 3., 4.5])
+    unequal = Direct_Map3Unequal(Rmin=radii[0], Rmax=radii[-1], nbinsr=len(radii), nthreads=NTHREADS,
+                                 accuracies=1.)
+    map3, _ = unequal.process_discrete(cat, dotomo=True)
+    rcombis = list(combinations_with_replacement(range(len(radii)), 3))
+    for elr, R in enumerate(radii):
+        # Equal-scale apertures at the spacing of the smallest radius
+        equal = Direct_MapnEqual(order_max=3, Rmin=R, Rmax=R, nbinsr=1, nthreads=NTHREADS,
+                                 accuracies=R/radii[0])
+        mapn, _ = equal.process(cat, dotomo=True)
+        for elz, zc in enumerate(combinations_with_replacement(range(cat.nbinsz), 3)):
+            ind = elz*len(rcombis) + rcombis.index((elr, elr, elr))
+            assert _deviation(mapn[0, :, equal.genzcombi(list(zc))], map3[:, ind]) < RTOL_EXACT
 
 
 ##############################
