@@ -1157,8 +1157,9 @@ class GNNCorrelation(BinnedNPCF):
                         dotomo_source=True, dotomo_lens=True):
         r"""Computes S(D-R)^2/RRR in projected slabs of width +-Pi along z-direction in 3dbox.
 
-        Note that the random counts are normalised by the factor :math:`f = W_S/W_R` per tomo
-        bin to to effective number of observed shapes, so i.e. :math:`\Gamma_{SDR} \sim SDR / f^2 RRR`.
+        Note that the random counts are rescaled per tomo bin to the sample at each vertex,
+        :math:`f_S = W_S/W_R` at the shape vertex and :math:`f = W_D/W_R` at the position legs,
+        i.e. :math:`\Gamma \sim S\tilde{D}\tilde{D} / (f_S f^2 RRR)`.
         """
         self._Pi = float(Pi)
         if dpix is None: dpix = self.max_sep
@@ -1200,6 +1201,10 @@ class GNNCorrelation(BinnedNPCF):
 
         assert nzs == nzd, "'3dbox' requires matching source/lens tomographic bins."
 
+        # The shape vertex of RRR is rescaled to the shape sample, fS = W_S / W_R per tomo-bin.
+        WS = np.array([cat_source.weight[cat_source.zbins == z].sum() for z in range(nzs)])
+        fS = self.safe_divide_npcf(WS, WR, fill=1.).astype(np.float64)
+
         # Build functino arguments. The correlators are sorted as [SDD, SDR, SRD, SRR]
         # so we need four components.
         _z3combis = nzs*nzd*nzd
@@ -1235,7 +1240,7 @@ class GNNCorrelation(BinnedNPCF):
 
         # Apply rescaling to build an LS-like estimator
         zc_i, z2_i, z3_i = np.unravel_index(np.arange(_z3combis), (nzs, nzd, nzd))
-        fc = f[zc_i].reshape(1, _z3combis, 1, 1)
+        fc = fS[zc_i].reshape(1, _z3combis, 1, 1)
         f2 = f[z2_i].reshape(1, _z3combis, 1, 1)
         f3 = f[z3_i].reshape(1, _z3combis, 1, 1)
         self.npcf_multipoles = (self._SDD - f3*self._SDR - f2*self._SRD + f2*f3*self._SRR)[None]
@@ -1525,8 +1530,9 @@ class NGGCorrelation(BinnedNPCF):
                         dpix=None, dpix_z=None, dotomo_source=True, dotomo_lens=True):
         r"""Computes (D-R)SS/RRR in projected slabs of width +-Pi along z-direction in 3dbox.
 
-        Note that the random counts are normalised by the factor :math:`f = W_S/W_R` per tomo
-        bin to to effective number of observed shapes, so i.e. :math:`\Gamma_{RSS} \sim RSS / f RRR`.
+        Note that the random counts are rescaled per tomo bin to the sample at each vertex,
+        :math:`f = W_D/W_R` at the position vertex and :math:`f_S = W_S/W_R` at the shape legs,
+        i.e. :math:`\Gamma \sim \tilde{D}SS / (f f_S^2 RRR)`.
         """
         self._Pi = float(Pi)
         if dpix is None: dpix = self.max_sep
@@ -1564,6 +1570,9 @@ class NGGCorrelation(BinnedNPCF):
         WD = np.array([cat_lens.weight[cat_lens.zbins == z].sum() for z in range(nzl)])
         WR = np.array([cat_random.weight[cat_random.zbins == z].sum() for z in range(nzl)])
         f = self.safe_divide_npcf(WD, WR, fill=1.).astype(np.float64)
+        # The two shape legs of RRR are rescaled to the shape sample, fS = W_S / W_R per tomo-bin.
+        WS = np.array([cat_source.weight[cat_source.zbins == z].sum() for z in range(nzs)])
+        fS = self.safe_divide_npcf(WS, WR, fill=1.).astype(np.float64)
 
         # Output: We order the two correlators as  [DSS, RSS]
         _z3combis = nzl*nzs*nzs
@@ -1598,9 +1607,9 @@ class NGGCorrelation(BinnedNPCF):
         self._DSS, self._RSS = _DSS, _RSS
         self._RRR = np.nan_to_num(RRR_n.reshape(sn))
 
-        # Recombine with f = W_D/W_R
+        # Recombine with f = W_D/W_R and fS = W_S/W_R
         zc_i, z2_i, z3_i = np.unravel_index(np.arange(_z3combis), (nzl, nzs, nzs))
-        fc = f[zc_i]; f2 = f[z2_i]; f3 = f[z3_i]
+        fc = f[zc_i]; f2 = fS[z2_i]; f3 = fS[z3_i]
         self.npcf_multipoles = _DSS - fc.reshape(1, 1, _z3combis, 1, 1)*_RSS
         self.npcf_multipoles_norm = (fc*f2*f3).reshape(1, _z3combis, 1, 1)*self._RRR
 

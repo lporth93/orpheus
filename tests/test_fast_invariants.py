@@ -417,6 +417,32 @@ def test_slab_reports_its_normalisation_in_count_units(cls, kwargs, legs, attr,
         live = n0 > 0.
         assert _deviation(norm.sum(-1)[live], n0[live]) < RTOL_EXACT
 
+# Make sure that the mixed 3dbox estimators do not depend on the overall weight of any of
+# their three samples, i.e. that each vertex of RRR is rescaled to its own sample (issue #10).
+# Doubling keeps every weight sum exact; without a count floor both runs mask the same bins.
+@pytest.mark.parametrize("cls", [GNNCorrelation, NGGCorrelation], ids=['GNN', 'NGG'])
+@pytest.mark.parametrize("sample", [0, 1, 2], ids=['shape', 'position', 'random'])
+def test_slab_does_not_depend_on_the_weight_scale_of_a_sample(cls, sample, box_shear_catalog,
+                                                              box_scalar_catalog,
+                                                              box_random_catalog):
+    cats = [box_shear_catalog, box_scalar_catalog, box_random_catalog]
+    cat = cats[sample]
+    shared = dict(pos1=cat.pos1, pos2=cat.pos2, pos3=cat.pos3, weight=2.*cat.weight,
+                  zbins=cat.zbins, geometry='3dbox')
+    scaled = list(cats)
+    if sample == 0:
+        scaled[0] = SpinTracerCatalog(spin=2, tracer_1=cat.tracer_1, tracer_2=cat.tracer_2, **shared)
+    else:
+        scaled[sample] = ScalarTracerCatalog(tracer=cat.tracer, **shared)
+    npcf = []
+    for cat_source, cat_lens, cat_random in (cats, scaled):
+        inst = cls(**SEPS, **ANGULAR, nthreads=NTHREADS, count_floor=0.)
+        inst.process(cat_source, cat_lens, cat_random=cat_random, Pi=PI)
+        inst.multipoles2npcf()
+        npcf.append(inst.npcf)
+    assert np.any(npcf[0] != 0.)
+    assert _deviation(npcf[0], npcf[1]) < RTOL_EXACT
+
 # Make sure that setting dotomo=False does not tinker with the zbins of the catalog
 @pytest.mark.parametrize("cls,kwargs,legs", [
     (NGCorrelation, dict(**SEPS, nthreads=NTHREADS), 'ng'),

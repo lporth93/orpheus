@@ -97,6 +97,22 @@ parallelised C kernels.
 
 ## Detailed changelog (*mainly updated by claude*)
 
+### Unreleased
+
+#### Fixed
+
+* **The mixed `'3dbox'` estimators normalised the shape vertices by the position sample**
+  ([#10](https://github.com/lporth93/orpheus/issues/10)). `GNNCorrelation` and `NGGCorrelation`
+  divide by the random triplet count RRR rescaled to the sample at each vertex, but took the
+  position factor `f = W_D/W_R` for the shape vertex of GNN and for both shape legs of NGG as
+  well. Whenever shapes and positions are different samples, the GNN result was therefore
+  multiplied by `W_S/W_D` of its shape bin and the NGG result by `W_S/W_D` of each of its two
+  shape bins, and both depended on the overall scale of the shape and position weights.
+  The shape vertices now take `fS = W_S/W_R`, so the normalisation is the expected number of
+  shape-position triplets. Results with positions = shapes (`cat_lens=None`) and the 2pt
+  `NGCorrelation` were not affected. Rescaling the shape, position or random weights now leaves
+  the npcf unchanged (`test_slab_does_not_depend_on_the_weight_scale_of_a_sample`).
+
 ### 0.7.0 — 2026-12-07
 
 #### Changed — please read before upgrading
