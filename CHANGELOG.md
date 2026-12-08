@@ -97,7 +97,7 @@ parallelised C kernels.
 
 ## Detailed changelog (*mainly updated by claude*)
 
-### Unreleased
+### 0.7.1 — 2026-12-08
 
 #### Fixed
 
